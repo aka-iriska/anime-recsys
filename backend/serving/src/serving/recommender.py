@@ -12,8 +12,18 @@ from core import logs
 from core.catalog import anime as anime_catalog
 from core.catalog import pairs
 from core.settings import RETRIEVAL
-from serving.artifacts import (ALS_ARTIFACTS, RANKER_ARTIFACTS, RERANK_ARTIFACTS, AlsParams, RankerArtifacts,
-                               RerankRules, load_als, load_manifest, load_ranker, load_rerank)
+from serving.artifacts import (
+    ALS_ARTIFACTS,
+    RANKER_ARTIFACTS,
+    RERANK_ARTIFACTS,
+    AlsParams,
+    RankerArtifacts,
+    RerankRules,
+    load_als,
+    load_manifest,
+    load_ranker,
+    load_rerank,
+)
 from serving.directory import AnimeCard, AnimeDirectory
 from serving.rerank import rerank
 
@@ -29,10 +39,10 @@ POPULAR = "popular"  # истории в каталоге нет: популяр
 class FeedItem:
     """Одна позиция ленты.
 
-    :param card: Сведения об аниме (название, постер, жанры).
-    :param score: Балл CatBoost (в популярной ленте – популярность): чем больше, тем лучше.
-    :param reason: Почему аниме в ленте, для показа: «Продолжение «…»», «Похоже на «…»».
-    :param reason_anime_id: Аниме из истории, на которое ссылается причина; None у популярного.
+    :cvar card: Сведения об аниме (название, постер, жанры).
+    :cvar score: Балл CatBoost (в популярной ленте - популярность): чем больше, тем лучше.
+    :cvar reason: Почему аниме в ленте, для показа: «Продолжение «…»», «Похоже на «…»».
+    :cvar reason_anime_id: Аниме из истории, на которое ссылается причина; None у популярного.
     """
 
     card: AnimeCard
@@ -45,9 +55,9 @@ class FeedItem:
 class Feed:
     """Лента пользователя.
 
-    :param items: Позиции по порядку показа.
-    :param strategy: PERSONAL или POPULAR (истории в каталоге нет).
-    :param history_used: Сколько аниме истории нашлось в каталоге и учтено моделью.
+    :cvar items: Позиции по порядку показа.
+    :cvar strategy: PERSONAL или POPULAR (истории в каталоге нет).
+    :cvar history_used: Сколько аниме истории нашлось в каталоге и учтено моделью.
     """
 
     items: list[FeedItem]
@@ -74,7 +84,7 @@ class Recommender:
         :param params: Параметры iALS (alpha, regularization).
         :param ranker: CatBoost и данные для его признаков (load_ranker).
         :param rules: Данные и настройки правил ленты (load_rerank).
-        :param manifests: Сводки сборки артефактов по именам папок – для /info.
+        :param manifests: Сводки сборки артефактов по именам папок - для /info.
         """
         # retrieval: векторы аниме и общая часть системы уравнений YᵀY
         self.item_factors = item_factors.astype(np.float64)
@@ -82,7 +92,8 @@ class Recommender:
         self.params = params
         self.yty = self.item_factors.T @ self.item_factors
         self.column_of = {int(a): i for i, a in enumerate(item_ids)}
-        # единичные векторы аниме – для причины «похоже на …» (косинусная близость)
+
+        # единичные векторы аниме - для причины «похоже на …» (косинусная близость)
         norms = np.linalg.norm(self.item_factors, axis=1, keepdims=True)
         self.unit_factors = self.item_factors / np.where(norms > 0, norms, 1.0)
 
@@ -108,7 +119,7 @@ class Recommender:
         :param als_path: Папка iALS и справочника аниме.
         :param ranker_path: Папка CatBoost.
         :param rerank_path: Папка правил ленты.
-        :return: Готовый Recommender.
+        :returns: Готовый Recommender.
         """
         item_factors, item_ids, anime, params = load_als(als_path)
         ranker = load_ranker(ranker_path)
@@ -120,7 +131,7 @@ class Recommender:
         """Аниме истории, которые есть в каталоге, без повторов и в исходном порядке.
 
         :param history: anime_id досмотренного.
-        :return: Список anime_id каталога.
+        :returns: Список anime_id каталога.
         """
         result = []
         for anime_id in history:
@@ -133,10 +144,10 @@ class Recommender:
         """Вектор пользователя по истории: один шаг iALS при фиксированных векторах аниме.
 
         Решаем (YᵀY + (c − 1)·Y_hᵀY_h + λI)·x = c·Σ y_h, где c = alpha (уверенность
-        просмотра, как в implicit), h – аниме из истории.
+        просмотра, как в implicit), h - аниме из истории.
 
         :param history_ids: anime_id досмотренного из каталога (catalog_history).
-        :return: Вектор формы (factors,); нулевой, если история пуста.
+        :returns: Вектор формы (factors,); нулевой, если история пуста.
         """
         k = self.item_factors.shape[1]
         if not history_ids:
@@ -154,15 +165,17 @@ class Recommender:
 
         :param history_ids: anime_id досмотренного из каталога.
         :param banned: anime_id, которые нельзя рекомендовать (история и исключения).
-        :return: DataFrame с колонками user_id, anime_id, retrieval_score, retrieval_rank
-            (1 – лучший), по убыванию балла.
+        :returns: DataFrame с колонками user_id, anime_id, retrieval_score, retrieval_rank
+            (1 - лучший), по убыванию балла.
         """
         # баллы всех аниме каталога
         vector = self.user_vector(history_ids)
         scores = self.item_factors @ vector
+
         # знакомое пользователю не рекомендуем
         banned_columns = [self.column_of[a] for a in banned if a in self.column_of]
         scores[banned_columns] = -np.inf
+
         # лучшие n по убыванию балла (меньше, если каталог почти весь просмотрен)
         n_allowed = len(scores) - len(banned_columns)
         n = min(RETRIEVAL.n_candidates, n_allowed)
@@ -177,20 +190,21 @@ class Recommender:
         return candidates
 
     def features(self, candidates: pd.DataFrame, history_ids: list[int], favourites: Iterable[int] = ()) -> pd.DataFrame:
-        """Стадия 2а: признаки CatBoost для кандидатов – тот же код, что при обучении.
+        """Стадия 2а: признаки CatBoost для кандидатов - тот же код, что при обучении.
 
-        Популярность и признаки аниме – из артефактов, признаки пары (франшиза, жанры, профиль,
-        избранное) – core.catalog.pairs по истории из запроса.
+        Популярность и признаки аниме - из артефактов, признаки пары (франшиза, жанры, профиль,
+        избранное) - core.catalog.pairs по истории из запроса.
 
         :param candidates: Результат retrieve.
         :param history_ids: anime_id досмотренного из каталога.
         :param favourites: anime_id избранного (учитывается только то, что есть в истории).
-        :return: Кандидаты со всеми колонками ranker.columns, тот же порядок строк.
+        :returns: Кандидаты со всеми колонками ranker.columns, тот же порядок строк.
         """
         # популярность и признаки аниме: одинаковы для всех пользователей
         popularity = self.ranker.popularity.reindex(candidates["anime_id"]).fillna(0.0)
         data = candidates.assign(popularity=popularity.to_numpy())
         data = data.merge(self.ranker.item_features, left_on="anime_id", right_index=True, how="left")
+
         # признаки пары по истории и избранному из запроса
         history_rows = pd.DataFrame({"user_id": USER, "anime_id": history_ids})
         favourite_ids = [int(a) for a in favourites]
@@ -205,7 +219,7 @@ class Recommender:
         """Стадия 2б: балл CatBoost для каждого кандидата.
 
         :param data: Результат features.
-        :return: Баллы формы (len(data),): чем больше, тем выше.
+        :returns: Баллы формы (len(data),): чем больше, тем выше.
         """
         columns = data[self.ranker.columns]
         features = anime_catalog.categorical_as_text(columns)
@@ -219,17 +233,19 @@ class Recommender:
 
         :param anime_id: Аниме ленты.
         :param history_ids: anime_id досмотренного из каталога.
-        :return: (текст причины, anime_id из истории, на которое она ссылается).
+        :returns: (текст причины, anime_id из истории, на которое она ссылается).
         """
         history_set = set(history_ids)
         templates = {"sequel": "Продолжение «{}»", "related": "Связано с «{}»", "franchise": "Из франшизы «{}»"}
         own_links = self.links_to.get(int(anime_id), [])
+
         # связи с историей по силе: продолжение, прямая связь, франшиза
         for link, template in templates.items():
             for source, kind in own_links:
                 if kind == link and source in history_set:
                     return template.format(self.title(source)), source
-        # иначе – самое похожее аниме истории по косинусу векторов iALS
+
+        # иначе - самое похожее аниме истории по косинусу векторов iALS
         columns = [self.column_of[a] for a in history_ids]
         candidate = self.unit_factors[self.column_of[int(anime_id)]]
         similarity = self.unit_factors[columns] @ candidate
@@ -240,27 +256,28 @@ class Recommender:
         """Название аниме для текста причины.
 
         :param anime_id: Аниме каталога.
-        :return: Русское название, иначе латиницей; если аниме нет в справочнике – id.
+        :returns: Русское название, иначе латиницей; если аниме нет в справочнике - id.
         """
         card = self.directory.card(anime_id)
         return card.title if card is not None else str(anime_id)
 
     def popular_feed(self, banned: set[int], k: int, completed: Iterable[int] = ()) -> Feed:
-        """Лента по популярности с правилами ленты: без продолжений к недосмотренному, одна франшиза – раз.
+        """Лента по популярности с правилами ленты: без продолжений к недосмотренному, одна франшиза - раз.
 
-        В выдаче – лента нового пользователя (истории в каталоге нет); в симуляции – вариант
+        В выдаче - лента нового пользователя (истории в каталоге нет); в симуляции - вариант
         «популярность» A/B-теста.
 
         :param banned: anime_id, которые нельзя показывать.
         :param k: Длина ленты.
         :param completed: anime_id досмотренного: продолжения к ним разрешены.
-        :return: Feed со strategy = POPULAR.
+        :returns: Feed со strategy = POPULAR.
         """
         allowed = ~np.isin(self.item_ids, list(banned))
         anime_ids = self.item_ids[allowed]
         popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()
         completed_ids = {int(a) for a in completed}
-        # балл – сама популярность, поэтому штраф за популярность здесь не нужен
+
+        # балл - сама популярность, поэтому штраф за популярность здесь не нужен
         feed_ids = rerank(anime_ids, popularity, popularity, self.rules.franchise_of, completed_ids,
                           self.rules.prequels, k=k, max_per_franchise=self.rules.settings.max_per_franchise,
                           popularity_weight=0.0)
@@ -279,8 +296,8 @@ class Recommender:
         :param history: anime_id досмотренного (по нему строятся вектор и признаки пары).
         :param exclude: Ещё anime_id, которые нельзя показывать (брошенные, в планах, смотрю).
         :param favourites: anime_id избранного.
-        :param k: Длина ленты; None – принятая длина из настроек правил (RERANK.feed_length).
-        :return: Feed: позиции по порядку показа с причинами.
+        :param k: Длина ленты; None - принятая длина из настроек правил (RERANK.feed_length).
+        :returns: Feed: позиции по порядку показа с причинами.
         """
         k = k or self.rules.settings.feed_length
         history = [int(a) for a in history]
@@ -292,9 +309,11 @@ class Recommender:
 
         # 1. retrieval: кандидаты iALS
         candidates = self.retrieve(history_ids, banned)
+
         # 2. ranking: признаки и балл CatBoost
         data = self.features(candidates, history_ids, favourites)
         scores = self.rank(data)
+
         # 3. правила ленты поверх порядка CatBoost
         anime_ids = data["anime_id"].to_numpy()
         popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()

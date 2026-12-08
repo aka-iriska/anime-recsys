@@ -9,24 +9,24 @@
 
 A personal anime feed for [Shikimori](https://shikimori.one) users: give it the titles someone has finished, get back the next ten worth watching.
 
-It is also a learning project that walks through a real recommender pipeline end to end – data audit, an offline evaluation protocol, candidate retrieval, ranking, re-ranking and serving – and checks every step with numbers rather than intuition.
+It is also a learning project that walks through a real recommender pipeline end to end - data audit, an offline evaluation protocol, candidate retrieval, ranking, re-ranking and serving - and checks every step with numbers rather than intuition.
 
 ## Results
 
-Offline, on 173 held-out users the models never saw during training. For each of them 20% of finished titles are hidden – never a title whose sequel they have also finished, so the model has to guess what comes next rather than fill a gap inside a franchise. The question is whether it brings the hidden titles back.
+Offline, on 173 held-out users the models never saw during training. For each of them 20% of finished titles are hidden - never a title whose sequel they have also finished, so the model has to guess what comes next rather than fill a gap inside a franchise. The question is whether it brings the hidden titles back.
 
 | Model | Recall@100 (retrieval) | NDCG@10 | Catalog coverage@10 |
 | --- | --- | ---: | ---: |
-| Popularity | 0.327 [0.295–0.360] | 0.229 | 1% |
-| Item-kNN (co-watching) | 0.417 [0.383–0.450] | 0.295 | 3% |
-| PureSVD, k=64 | 0.555 [0.522–0.585] | 0.502 | 7% |
-| **iALS, 128 factors** | **0.582 [0.547–0.615]** | 0.484 | 9% |
+| Popularity | 0.327 [0.295-0.360] | 0.229 | 1% |
+| Item-kNN (co-watching) | 0.417 [0.383-0.450] | 0.295 | 3% |
+| PureSVD, k=64 | 0.555 [0.522-0.585] | 0.502 | 7% |
+| **iALS, 128 factors** | **0.582 [0.547-0.615]** | 0.484 | 9% |
 
 Brackets are 95% bootstrap intervals over users. Every gap in Recall@100 between neighbouring rows is significant in a paired bootstrap. iALS is the current retrieval model.
 
-**Untouched test users** (173 people none of the choices were made on) confirm every stage: NDCG@10 is 0.225 for popularity, 0.522 for iALS, 0.613 for CatBoost and 0.550 after re-ranking, with catalog coverage@10 0.125 – the success criterion holds on test as well.
+**Untouched test users** (173 people none of the choices were made on) confirm every stage: NDCG@10 is 0.225 for popularity, 0.522 for iALS, 0.613 for CatBoost and 0.550 after re-ranking, with catalog coverage@10 0.125 - the success criterion holds on test as well.
 
-**Ranking.** A CatBoost ranker (`YetiRank`) on top of iALS's 100 candidates raises NDCG@10 from 0.484 to 0.590 (+0.106, 95% CI [0.082, 0.129]). Title-level features alone give only +0.024; the gain comes from user–title features, above all franchise links such as "the previous part is finished". Genre match, user profile and favourites add nothing measurable, and neither Optuna tuning nor a seed ensemble helps.
+**Ranking.** A CatBoost ranker (`YetiRank`) on top of iALS's 100 candidates raises NDCG@10 from 0.484 to 0.590 (+0.106, 95% CI [0.082, 0.129]). Title-level features alone give only +0.024; the gain comes from user-title features, above all franchise links such as "the previous part is finished". Genre match, user profile and favourites add nothing measurable, and neither Optuna tuning nor a seed ensemble helps.
 
 **Re-ranking.** Product rules on top of the ranker: never show a sequel before its prequel is finished, at most one title per franchise, and a popularity penalty. The first two cost nothing measurable; the penalty buys catalog coverage@10 from 8% to 12% (the success criterion: 10× popularity) for NDCG@10 0.590 → 0.516, still above the iALS order. The ranker's feed had a sequel without its prequel in 4% of slots and repeated franchises in 9%; after re-ranking, none.
 
@@ -35,7 +35,7 @@ Brackets are 95% bootstrap intervals over users. Every gap in Recall@100 between
 ## What the data taught us
 
 - **A zero score is not a dislike.** 67% of list entries have `score = 0`: people simply don't rate. The positive label is "finished the title", and ratings are kept as a separate signal.
-- **Timestamps can't be trusted as viewing dates.** Lists are often filled in bulk. On 122k prequel–sequel pairs the sequel was added *before* the prequel 15% of the time, and within the same minute 41% of the time. So there is no time-based split; users are split into train / validation / test groups instead.
+- **Timestamps can't be trusted as viewing dates.** Lists are often filled in bulk. On 122k prequel-sequel pairs the sequel was added *before* the prequel 15% of the time, and within the same minute 41% of the time. So there is no time-based split; users are split into train / validation / test groups instead.
 - **Popularity is a strong baseline and a bad feed.** It finds something relevant in the top 10 for 71% of users, but shows everyone the same ~70 titles.
 - **A few heavy users would dominate the model.** The top 1% of users produce 35% of all co-watched pairs, so every user's influence is down-weighted by the size of their list.
 - **Random hiding creates easy answers.** If any 20% of a user's titles can be hidden, about a third of the hidden ones are gaps inside a franchise (seasons 1 and 3 seen, season 2 hidden), and franchise features find them almost for free. So a title is hidden only if the user hasn't finished its sequel.
@@ -82,7 +82,7 @@ from serving.recommender import Recommender
 
 feed = Recommender.load().feed(history=[1, 205, 30, 47, 43], k=5)
 for item in feed.items:
-    print(item.card.title, "–", item.reason)
+    print(item.card.title, "-", item.reason)
 ```
 
 For the history *Cowboy Bebop, Samurai Champloo, Evangelion, Akira, Ghost in the Shell* this returns *Ghost in the Shell 2: Innocence* (sequel of Ghost in the Shell), *The End of Evangelion* (sequel of Evangelion), *Cowboy Bebop: The Movie* (related to Cowboy Bebop), *Paprika* and *Perfect Blue* (similar to Akira).
@@ -144,7 +144,7 @@ The notebooks hold the reasoning behind each decision; [backend/experiments/READ
 - [x] Retrieval: item-kNN, PureSVD, iALS, compared with confidence intervals
 - [x] Leak-free dataset for ranking
 - [x] Ranking with CatBoost: title features, Optuna tuning
-- [x] Ranking: user–title features (franchise, genres, profile, favourites)
+- [x] Ranking: user-title features (franchise, genres, profile, favourites)
 - [x] Re-ranking: franchises, sequel order, popularity penalty
 - [x] One-time check on the untouched test users
 - [x] Feedback-loop simulation and a simulated A/B test against popularity

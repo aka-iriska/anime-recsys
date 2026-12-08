@@ -26,3 +26,10 @@ members = ["core", "serving", "training"]  # явно: рядом лежат not
 core = { workspace = true }
 serving = { workspace = true }
 training = { workspace = true }
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["core", "serving", "training"]

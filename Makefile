@@ -1,4 +1,4 @@
-# Частые команды проекта. Запуск из корня репозитория: make <цель>; список целей – make help.
+# Частые команды проекта. Запуск из корня репозитория: make <цель>; список целей - make help.
 # Python-команды идут через uv-проект backend/ (uv run --project backend), поэтому cd не нужен.
 
 UV := uv run --project backend
@@ -16,7 +16,7 @@ help: ## список целей
 install: ## окружение backend/.venv: пакеты core, serving, training и инструменты ноутбуков
 	uv sync --project backend
 
-# ---------- данные (результат – backend/data/processed)
+# ---------- данные (результат - backend/data/processed)
 data: ## сырые выгрузки -> таблицы shikimori_v1 -> протокол interactions_v2 (каталог, разбиение)
 	$(TRAIN).ingestion.build_dataset
 	$(TRAIN).interactions.prepare
@@ -24,7 +24,7 @@ data: ## сырые выгрузки -> таблицы shikimori_v1 -> прот�
 ranking-data: ## датасет для CatBoost ranking_v2: 100 кандидатов iALS на пользователя, 5 частей
 	$(TRAIN).ranking.dataset
 
-# ---------- эксперименты на val (E01–E08)
+# ---------- эксперименты на val (E01-E08)
 retrieval: ## сравнение retrieval: популярность, item-kNN, PureSVD, iALS (recall@100)
 	$(TRAIN).retrieval.als
 

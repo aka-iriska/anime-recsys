@@ -7,12 +7,12 @@ import pandas as pd
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import svds
 
-from training.evaluation import protocol
-from training.interactions import store
-from training.retrieval import popularity
-from training.retrieval import item_knn as knn
 from core import logs
 from core.validation import require
+from training.evaluation import protocol
+from training.interactions import store
+from training.retrieval import item_knn as knn
+from training.retrieval import popularity
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -22,20 +22,20 @@ K_VALUES = (16, 32, 64, 128)  # размерности эмбеддингов, �
 WEIGHT_FORM = 1  # форма веса пользователя из item_knn.user_weights (1 = 1/sqrt(n), лучшая по recall@100 в E02)
 RETRIEVAL_METRICS = protocol.RETRIEVAL_METRICS  # главные метрики стадии retrieval
 K_NORMALISED = 64  # размерность для экспериментов с нормировкой столбцов
-BETAS = (0.25, 0.5)  # сила нормировки на популярность аниме (E04b): 0 – нет, 0,5 – как косинус
+BETAS = (0.25, 0.5)  # сила нормировки на популярность аниме (E04b): 0 - нет, 0,5 - как косинус
 
 
 def column_scale(matrix: np.ndarray, weights: np.ndarray, beta: float) -> np.ndarray:
     """Множитель для столбцов (аниме): 1 / (взвешенная аудитория аниме) ** beta.
 
     Нормировка на популярность, как в косинусном сходстве item-item: хиты с большой
-    аудиторией ослабляются. beta = 0 даёт множитель 1 (нормировки нет), beta = 0,5 – как
+    аудиторией ослабляются. beta = 0 даёт множитель 1 (нормировки нет), beta = 0,5 - как
     в косинусе, промежуточные значения ослабляют хиты мягче.
 
     :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix.
     :param weights: Вес вклада каждого пользователя, форма (n_users,).
     :param beta: Сила нормировки, не меньше 0.
-    :return: Вектор формы (n_items,) типа float32.
+    :returns: Вектор формы (n_items,) типа float32.
     """
     audience = (matrix * weights[:, None]).sum(axis=0)  # такая же аудитория, как в item_similarity
     return (np.maximum(audience, 1e-12) ** (-beta)).astype(np.float32)
@@ -44,14 +44,14 @@ def column_scale(matrix: np.ndarray, weights: np.ndarray, beta: float) -> np.nda
 def fit_item_factors(
     matrix: np.ndarray, weights: np.ndarray, k: int, scale: np.ndarray | None = None
 ) -> np.ndarray:
-    """Векторы аниме – первые k правых сингулярных векторов взвешенной матрицы.
+    """Векторы аниме - первые k правых сингулярных векторов взвешенной матрицы.
 
     :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix, значения 0/1.
     :param weights: Вес вклада каждого пользователя, форма (n_users,), из knn.user_weights.
     :param k: Размерность эмбеддинга, строго меньше min(n_users, n_items).
     :param scale: Множитель для столбцов из column_scale (нормировка на популярность);
-        None – без нормировки.
-    :return: Матрица факторов формы (n_items, k) типа float32: строка – вектор одного
+        None - без нормировки.
+    :returns: Матрица факторов формы (n_items, k) типа float32: строка - вектор одного
         аниме; столбцы ортонормированы (Vᵀ·V ≈ единичная матрица).
     """
     n_users, n_items = matrix.shape
@@ -76,7 +76,7 @@ def fit_item_factors(
     # svds возвращает факторы по возрастанию важности: ставим самые важные первыми
     vt = vt[np.argsort(-s)]
     logs.matrix(logger, "SVD: U, векторы пользователей", u)
-    logs.matrix(logger, "SVD: Vt, векторы аниме (строки – факторы)", vt)
+    logs.matrix(logger, "SVD: Vt, векторы аниме (строки - факторы)", vt)
 
     # делаем копию матрицы с ПОСТРОЧНЫМ расположением; транспонируем, чтобы строка = вектор одного аниме
     return np.ascontiguousarray(vt.T, dtype=np.float32)
@@ -88,9 +88,9 @@ def fold_in(item_factors: np.ndarray, history: np.ndarray) -> np.ndarray:
     :param item_factors: Матрица (n_items, k) из fit_item_factors.
     :param history: Индексы строк item_factors (не anime_id) аниме, которые досмотрел
         пользователь; может быть пустым.
-    :return: Вектор формы (k,) типа float32. Для пустой истории – нулевой вектор.
+    :returns: Вектор формы (k,) типа float32. Для пустой истории - нулевой вектор.
 
-    Идея: вектор пользователя – сумма векторов аниме из его истории. Это то же самое,
+    Идея: вектор пользователя - сумма векторов аниме из его истории. Это то же самое,
     что умножить его бинарный вектор «что смотрел» (длины n_items) на матрицу факторов.
     """
     result = np.zeros(shape=(item_factors.shape[1]))
@@ -123,7 +123,7 @@ def make_svd_ranker(
     scale: np.ndarray | None = None,
     undo_scale: bool = False,
 ) -> protocol.Ranker:
-    """Ранжер по эмбеддингам: балл кандидата – скалярное произведение с вектором пользователя.
+    """Ранжер по эмбеддингам: балл кандидата - скалярное произведение с вектором пользователя.
 
     Пользователь без истории получает нулевые баллы, порядок для него задаётся только
     по anime_id.
@@ -136,11 +136,12 @@ def make_svd_ranker(
     :param item_factors: Матрица (n_items, k) из fit_item_factors.
     :param item_ids: Отсортированный массив anime_id (порядок строк item_factors).
     :param histories: Результат knn.build_histories.
-    :param scale: Множитель столбцов из column_scale, тот же, что при обучении; None – без нормировки.
+    :param scale: Множитель столбцов из column_scale, тот же, что при обучении; None - без нормировки.
     :param undo_scale: Делить ли баллы на scale (имеет смысл только вместе с scale).
-    :return: Функция ranker(user_id, candidates).
+    :returns: Функция ranker(user_id, candidates).
     """
     empty = np.array([], dtype=int)
+
     # вектор пользователя = сумма векторов просмотренных аниме, каждое умножено на scale
     history_factors = item_factors if scale is None else item_factors * scale[:, None]
 
@@ -203,6 +204,6 @@ def main(group: str = "val") -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

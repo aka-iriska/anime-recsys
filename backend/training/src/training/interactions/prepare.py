@@ -10,11 +10,16 @@ from core import config, logs
 from core.catalog import franchise
 from core.catalog.rules import build_catalog, restrict_to_catalog
 from core.settings import PROTOCOL, as_manifest
+from core.validation import require
 from training.interactions.labels import add_above_mean, mark_positives
 from training.interactions.split import (
-    SPLITS, TARGET_SPLITS, VISIBLE_SPLITS, assign_user_groups, drop_unusable_users, split_rows,
+    SPLITS,
+    TARGET_SPLITS,
+    VISIBLE_SPLITS,
+    assign_user_groups,
+    drop_unusable_users,
+    split_rows,
 )
-from core.validation import require
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -31,20 +36,12 @@ def load_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
     return rates, anime
 
 
-def check_protocol(table: pd.DataFrame, catalog: set[int], sequels: dict[int, set[int]]) -> dict[str, int]:
-    """Валидация данных и протокола.
-
-    Проверяет: нет повторов пары пользователь–аниме, все аниме в каталоге,
-    пользователь целиком в одной группе, target состоит из позитивов, в target нет
-    «дыр» (аниме, продолжение которого есть в input), каталог построен по
-    train-пользователям. При нарушении бросает ValueError.
+def check_rows(table: pd.DataFrame, catalog: set[int]) -> None:
+    """Проверяет строки: нет повторов пары, всё в каталоге, известные значения split.
 
     :param table: Итоговая таблица с колонкой split.
     :param catalog: Множество anime_id разрешённого каталога.
-    :param sequels: Результат franchise.load_sequels.
-    :return: Сводка: число строк, пользователей и позитивов по каждому split.
     """
-    # нет повторов пары, всё в каталоге, известные значения split
     has_repeats = table.duplicated(["user_id", "anime_id"]).any()
     require(not has_repeats, "Repeated user-anime pair")
     in_catalog = table["anime_id"].isin(catalog)
@@ -52,6 +49,12 @@ def check_protocol(table: pd.DataFrame, catalog: set[int], sequels: dict[int, se
     split_values = set(table["split"].unique())
     require(split_values <= set(SPLITS), "Unknown split value")
 
+
+def check_user_groups(table: pd.DataFrame) -> None:
+    """Проверяет, что каждый пользователь целиком в одной группе, а target состоит из позитивов.
+
+    :param table: Итоговая таблица с колонкой split.
+    """
     # каждый пользователь целиком в одной группе
     allowed = {
         frozenset({"train"}),
@@ -62,27 +65,50 @@ def check_protocol(table: pd.DataFrame, catalog: set[int], sequels: dict[int, se
     in_one_group = per_user.isin(allowed)
     require(in_one_group.all(), "User is split across groups or lacks input/target")
 
+    # спрятанное - только позитивы
     targets = table[table["split"].isin(TARGET_SPLITS)]
     require(targets["is_positive"].all(), "Target contains non-positive rows")
 
-    # «дыр» нет: ни у одного спрятанного аниме продолжение не лежит в input-позитивах
+
+def check_no_target_holes(table: pd.DataFrame, sequels: dict[int, set[int]]) -> None:
+    """Проверяет, что ни у одного спрятанного аниме продолжение не лежит в input-позитивах.
+
+    :param table: Итоговая таблица с колонкой split.
+    :param sequels: Результат franchise.load_sequels.
+    """
+    targets = table[table["split"].isin(TARGET_SPLITS)]
     inputs = table[table["split"].isin(["val_input", "test_input"]) & table["is_positive"]]
     input_pairs = set(zip(inputs["user_id"], inputs["anime_id"]))
+
+    # считаем пары (пользователь, продолжение спрятанного), которые есть в input
     holes = 0
     for user_id, anime_id in zip(targets["user_id"], targets["anime_id"]):
         for sequel in sequels.get(anime_id, set()):
             holes += (user_id, sequel) in input_pairs
     require(holes == 0, f"{holes} target rows are prequels of input positives")
 
-    # каталог построен только по train-пользователям
-    train_completed = (
-        table[(table["split"] == "train") & (table["status"] == "completed")]
-        .groupby("anime_id").size()
-        .reindex(list(catalog), fill_value=0)
-    )
-    above_threshold = train_completed >= PROTOCOL.min_completed_per_anime
+
+def check_catalog(table: pd.DataFrame, catalog: set[int]) -> None:
+    """Проверяет, что каталог построен только по train-пользователям.
+
+    :param table: Итоговая таблица с колонкой split.
+    :param catalog: Множество anime_id разрешённого каталога.
+    """
+    is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
+    train_completed = table[is_train_completed]
+    viewers = train_completed.groupby("anime_id").size()
+    viewers = viewers.reindex(list(catalog), fill_value=0)
+    above_threshold = viewers >= PROTOCOL.min_completed_per_anime
     require(above_threshold.all(), "Catalog anime below the train threshold")
 
+
+def protocol_summary(table: pd.DataFrame, catalog: set[int]) -> dict[str, int]:
+    """Сводка протокола: число строк, пользователей и позитивов всего и по каждому split.
+
+    :param table: Итоговая таблица с колонкой split.
+    :param catalog: Множество anime_id разрешённого каталога.
+    :returns: {название: число}.
+    """
     positives = table[table["is_positive"]]
     summary = {
         "catalog_anime": len(catalog),
@@ -90,12 +116,34 @@ def check_protocol(table: pd.DataFrame, catalog: set[int], sequels: dict[int, se
         "users": int(table["user_id"].nunique()),
         "positives": int(positives.shape[0]),
     }
+
+    # то же по каждому split
     for name in SPLITS:
         rows = table[table["split"] == name]
         summary[f"{name}_rows"] = len(rows)
         summary[f"{name}_users"] = int(rows["user_id"].nunique())
         summary[f"{name}_positives"] = int(rows["is_positive"].sum())
     return summary
+
+
+def check_protocol(table: pd.DataFrame, catalog: set[int], sequels: dict[int, set[int]]) -> dict[str, int]:
+    """Валидация данных и протокола.
+
+    Проверяет: нет повторов пары пользователь-аниме, все аниме в каталоге,
+    пользователь целиком в одной группе, target состоит из позитивов, в target нет
+    «дыр» (аниме, продолжение которого есть в input), каталог построен по
+    train-пользователям. При нарушении бросает ValueError.
+
+    :param table: Итоговая таблица с колонкой split.
+    :param catalog: Множество anime_id разрешённого каталога.
+    :param sequels: Результат franchise.load_sequels.
+    :returns: Сводка: число строк, пользователей и позитивов по каждому split.
+    """
+    check_rows(table, catalog)
+    check_user_groups(table)
+    check_no_target_holes(table, sequels)
+    check_catalog(table, catalog)
+    return protocol_summary(table, catalog)
 
 
 def write_outputs(table: pd.DataFrame, catalog: set[int], summary: dict[str, int]) -> None:
@@ -137,7 +185,7 @@ def main() -> None:
     table = mark_positives(kept_rates)
     groups = assign_user_groups(table)
 
-    # 2. каталог только по train-пользователям и ограничение каталогом – до выбора target,
+    # 2. каталог только по train-пользователям и ограничение каталогом - до выбора target,
     # чтобы правило «без дыр» у val/test судило по тем же аниме, что у train-частей ranking
     train_rows = table[table["user_id"].map(groups) == "train"]
     catalog = build_catalog(anime, train_rows)
@@ -147,7 +195,7 @@ def main() -> None:
     table, dropped_users = drop_unusable_users(table)
     logs.table(logger, "таблица взаимодействий после ограничения каталогом", table)
 
-    # 3. признаки, зависящие от других строк пользователя, – по известной части
+    # 3. признаки, зависящие от других строк пользователя, - по известной части
     is_visible = table["split"].isin(VISIBLE_SPLITS)
     table = add_above_mean(table, is_visible)
 
@@ -161,6 +209,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

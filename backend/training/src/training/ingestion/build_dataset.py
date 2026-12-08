@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from core import config, logs
 import csv
 import hashlib
 import json
@@ -8,6 +7,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core import config, logs
 
 ROOT = config.ROOT
 RAW = ROOT / "data" / "raw"
@@ -33,7 +33,7 @@ def writer(path: Path, columns: list[str]):
 
     :param path: Путь к создаваемому файлу.
     :param columns: Названия колонок в порядке записи.
-    :return: (файл, DictWriter); закрывает файл вызывающий код.
+    :returns: (файл, DictWriter); закрывает файл вызывающий код.
     """
     handle = path.open("w", encoding="utf-8", newline="")
     table = csv.DictWriter(handle, fieldnames=columns)
@@ -54,7 +54,7 @@ def access(path: Path) -> dict[str, dict[str, str]]:
     """Читает таблицу доступности данных пользователей.
 
     :param path: Путь к *_access.csv.
-    :return: {user_id: строка таблицы}; ValueError, если пользователь повторяется.
+    :returns: {user_id: строка таблицы}; ValueError, если пользователь повторяется.
     """
     result = {}
     for row in rows(path):
@@ -72,7 +72,7 @@ def build_users() -> int:
     rates, history и favourites. Доступная, но пустая история отличается от
     недоступной.
 
-    :return: Число пользователей.
+    :returns: Число пользователей.
     """
     with (EXPANDED / "cohort_manifest.json").open(encoding="utf-8") as handle:
         cohort = json.load(handle)
@@ -117,7 +117,7 @@ def build_users() -> int:
 def build_anime() -> tuple[int, set[str], dict[str, str]]:
     """Строит anime.csv: переименовывает id в anime_id и проверяет его уникальность.
 
-    :return: (число аниме, множество anime_id, {anime_id: franchise}).
+    :returns: (число аниме, множество anime_id, {anime_id: franchise}).
     """
     source = CATALOG / "anime.csv"
     with source.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -143,12 +143,12 @@ def build_rates(users: set[str], anime_ids: set[str]) -> int:
     """Строит user_anime_rates.csv из текущего списка расширенной выгрузки.
 
     Проверяет уникальность rate_id и пары (пользователь, аниме), что пользователь
-    и аниме известны, target_type равен Anime и score лежит в диапазоне 0–10.
+    и аниме известны, target_type равен Anime и score лежит в диапазоне 0-10.
     Пропуски и score=0 не меняются.
 
     :param users: Множество user_id когорты.
     :param anime_ids: Множество anime_id каталога.
-    :return: Число строк.
+    :returns: Число строк.
     """
     source = EXPANDED / "users_rates.csv"
     with source.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -180,12 +180,12 @@ def build_rates(users: set[str], anime_ids: set[str]) -> int:
 def build_history(users: set[str], anime_ids: set[str]) -> int:
     """Строит user_anime_history.csv: объединяет истории двух групп пользователей.
 
-    Группы не пересекаются. id переименовывается в event_id, created_at – в
-    event_at. Для одной пары пользователь–аниме допустимо много событий.
+    Группы не пересекаются. id переименовывается в event_id, created_at - в
+    event_at. Для одной пары пользователь-аниме допустимо много событий.
 
     :param users: Множество user_id когорты.
     :param anime_ids: Множество anime_id каталога.
-    :return: Число событий.
+    :returns: Число событий.
     """
     sources = [OLD / "users_history.csv", EXPANDED / "users_history.csv"]
     columns = ["event_id", "user_id", "event_at", "description", "anime_id"]
@@ -215,7 +215,7 @@ def build_history(users: set[str], anime_ids: set[str]) -> int:
 def build_genres() -> tuple[int, set[str]]:
     """Строит genres.csv: переименовывает id в genre_id и проверяет его уникальность.
 
-    :return: (число жанров, множество genre_id).
+    :returns: (число жанров, множество genre_id).
     """
     source = CATALOG / "genres.csv"
     with source.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -240,7 +240,7 @@ def build_studios(anime_ids: set[str]) -> tuple[int, int]:
     studio_id допустимо ровно одно название.
 
     :param anime_ids: Множество anime_id каталога.
-    :return: (число студий, число связей аниме–студия).
+    :returns: (число студий, число связей аниме-студия).
     """
     names = {}
     count = 0
@@ -269,7 +269,7 @@ def build_chronology(franchises: dict[str, str]) -> int:
     anime.franchise у seed_anime_id.
 
     :param franchises: {anime_id: franchise} из каталога.
-    :return: Число строк.
+    :returns: Число строк.
     """
     out_handle, table = writer(
         OUTPUT / "anime_chronology.csv", ["seed_anime_id", "position", "anime_id"]
@@ -297,7 +297,7 @@ def sha256(path: Path) -> str:
     """Считает SHA-256 файла, читая его блоками по 1 МБ.
 
     :param path: Путь к файлу.
-    :return: Шестнадцатеричная контрольная сумма.
+    :returns: Шестнадцатеричная контрольная сумма.
     """
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -306,55 +306,64 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def main() -> None:
-    """Собирает все таблицы shikimori_v1 и manifest.json.
+def copy_favourites(users: set[str], anime_ids: set[str]) -> int:
+    """Копирует избранное и проверяет, что пользователи и аниме в нём известны.
 
-    Не перезаписывает существующий OUTPUT: при его наличии бросает FileExistsError.
+    :param users: user_id из users.csv.
+    :param anime_ids: anime_id из anime.csv.
+    :returns: Число строк user_favourites.csv.
     """
-    if OUTPUT.exists():
-        raise FileExistsError(f"Output already exists; no files were overwritten: {OUTPUT}")
-    OUTPUT.mkdir(parents=True)
-
-    user_count = build_users()
-    users = {row["user_id"] for row in rows(OUTPUT / "users.csv")}
-    anime_count, anime_ids, franchises = build_anime()
-    genre_count, genre_ids = build_genres()
-    counts = {
-        "users.csv": user_count,
-        "anime.csv": anime_count,
-        "genres.csv": genre_count,
-        "user_anime_rates.csv": build_rates(users, anime_ids),
-        "user_anime_history.csv": build_history(users, anime_ids),
-    }
-
     copied(EXPANDED / "user_favourites.csv", "user_favourites.csv")
-    counts["user_favourites.csv"] = count_rows(OUTPUT / "user_favourites.csv")
+
+    # каждый пользователь и каждое избранное аниме должны быть в своих таблицах
     for row in rows(OUTPUT / "user_favourites.csv"):
         if row["user_id"] not in users:
             raise ValueError(f"Unknown user in favourites: {row['user_id']}")
         if row["category"] == "animes" and row["target_id"] not in anime_ids:
             raise ValueError(f"Unknown favourite anime: {row['target_id']}")
+    return count_rows(OUTPUT / "user_favourites.csv")
 
+
+def copy_anime_genres(anime_ids: set[str], genre_ids: set[str]) -> int:
+    """Копирует связи аниме и жанров и проверяет, что обе стороны известны.
+
+    :param anime_ids: anime_id из anime.csv.
+    :param genre_ids: genre_id из genres.csv.
+    :returns: Число строк anime_genres.csv.
+    """
     copied(CATALOG / "anime_genres.csv", "anime_genres.csv")
-    counts["anime_genres.csv"] = 0
+
+    # каждая связь ссылается на известные аниме и жанр
+    count = 0
     for row in rows(OUTPUT / "anime_genres.csv"):
         if row["anime_id"] not in anime_ids or row["genre_id"] not in genre_ids:
             raise ValueError(f"Unknown anime/genre link: {row}")
-        counts["anime_genres.csv"] += 1
+        count += 1
+    return count
 
-    studio_count, link_count = build_studios(anime_ids)
-    counts["studios.csv"] = studio_count
-    counts["anime_studios.csv"] = link_count
 
+def copy_relations(anime_ids: set[str]) -> int:
+    """Копирует связи между аниме и проверяет, что исходное аниме известно.
+
+    :param anime_ids: anime_id из anime.csv.
+    :returns: Число строк anime_relations.csv.
+    """
     copied(CATALOG / "anime_relations.csv", "anime_relations.csv")
-    counts["anime_relations.csv"] = 0
+
+    # исходное аниме связи должно быть в anime.csv
+    count = 0
     for row in rows(OUTPUT / "anime_relations.csv"):
         if row["anime_id"] not in anime_ids:
             raise ValueError(f"Unknown source anime in relation: {row}")
-        counts["anime_relations.csv"] += 1
+        count += 1
+    return count
 
-    counts["anime_chronology.csv"] = build_chronology(franchises)
 
+def write_manifest(counts: dict[str, int]) -> None:
+    """Пишет manifest.json: число строк таблиц и контрольные суммы исходных файлов.
+
+    :param counts: Число строк каждой собранной таблицы.
+    """
     sources = [
         EXPANDED / "cohort_manifest.json", EXPANDED / "rates_access.csv",
         EXPANDED / "favourites_access.csv", EXPANDED / "history_access.csv",
@@ -365,11 +374,13 @@ def main() -> None:
         CATALOG / "anime_studios.csv", CATALOG / "anime_relations.csv",
         CATALOG / "anime_chronology.csv",
     ]
+
     # контрольные суммы исходных файлов: по ним видно, из чего собрана версия
     checksums = {}
     for path in sources:
         relative = str(path.relative_to(ROOT))
         checksums[relative] = sha256(path)
+
     manifest = {
         "schema_version": 1,
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -386,12 +397,48 @@ def main() -> None:
     with (OUTPUT / "manifest.json").open("w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
+
+
+def main() -> None:
+    """Собирает все таблицы shikimori_v1 и manifest.json.
+
+    Не перезаписывает существующий OUTPUT: при его наличии бросает FileExistsError.
+    """
+    if OUTPUT.exists():
+        raise FileExistsError(f"Output already exists; no files were overwritten: {OUTPUT}")
+    OUTPUT.mkdir(parents=True)
+
+    # пользователи, аниме и жанры: на них ссылаются все остальные таблицы
+    user_count = build_users()
+    users = {row["user_id"] for row in rows(OUTPUT / "users.csv")}
+    anime_count, anime_ids, franchises = build_anime()
+    genre_count, genre_ids = build_genres()
+
+    # таблицы пользователей
+    counts = {
+        "users.csv": user_count,
+        "anime.csv": anime_count,
+        "genres.csv": genre_count,
+        "user_anime_rates.csv": build_rates(users, anime_ids),
+        "user_anime_history.csv": build_history(users, anime_ids),
+    }
+    counts["user_favourites.csv"] = copy_favourites(users, anime_ids)
+
+    # таблицы каталога
+    counts["anime_genres.csv"] = copy_anime_genres(anime_ids, genre_ids)
+    studio_count, link_count = build_studios(anime_ids)
+    counts["studios.csv"] = studio_count
+    counts["anime_studios.csv"] = link_count
+    counts["anime_relations.csv"] = copy_relations(anime_ids)
+    counts["anime_chronology.csv"] = build_chronology(franchises)
+
+    write_manifest(counts)
     counts_text = json.dumps(counts, ensure_ascii=False, indent=2)
     print(counts_text)
     print(f"Built {OUTPUT}")
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

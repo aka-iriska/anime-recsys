@@ -7,21 +7,21 @@ import sys
 import numpy as np
 import pandas as pd
 
-
-# логгеры проекта: имена модулей начинаются с них; "__main__" – модуль, запущенный через python -m
+# логгеры проекта: имена модулей начинаются с них; "__main__" - модуль, запущенный через python -m
 PACKAGES = ("core", "training", "serving", "__main__")
 
 
 def enable(level: int | str | None = None) -> None:
     """Включает подробные логи проекта (в ноутбуке или скрипте); логи библиотек не трогает.
 
-    :param level: Уровень: logging.DEBUG (или "DEBUG") – таблицы и формы на каждом шаге,
-        logging.INFO – только итоги. None – из переменной окружения RECSYS_LOG_LEVEL, а без
+    :param level: Уровень: logging.DEBUG (или "DEBUG") - таблицы и формы на каждом шаге,
+        logging.INFO - только итоги. None - из переменной окружения RECSYS_LOG_LEVEL, а без
         неё INFO. Неизвестное имя уровня не роняет программу: берётся INFO.
     """
-    # уровень не задан явно – берём из окружения
+    # уровень не задан явно - берём из окружения
     if level is None:
         level = os.environ.get("RECSYS_LOG_LEVEL", "INFO")
+
     # имя уровня → число; опечатка в имени не должна ронять обучение
     if isinstance(level, str):
         known = logging.getLevelNamesMapping()
@@ -29,6 +29,7 @@ def enable(level: int | str | None = None) -> None:
     for name in PACKAGES:
         logger = logging.getLogger(name)
         logger.setLevel(level)
+
         # обработчик один раз: повторный вызов в ноутбуке не удваивает вывод
         if not logger.handlers:
             handler = logging.StreamHandler(sys.stdout)
@@ -42,7 +43,7 @@ def num(value: int | float) -> str:
     """Целое число с разделителем разрядов «_»: 793344 -> "793_344".
 
     :param value: Число (дробная часть отбрасывается).
-    :return: Строка для лога.
+    :returns: Строка для лога.
     """
     return f"{int(value):_}"
 
@@ -59,6 +60,7 @@ def table(logger: logging.Logger, title: str, frame: pd.DataFrame | pd.Series, r
     """
     if not logger.isEnabledFor(logging.DEBUG):
         return
+
     # размер: строки x колонки (у Series одна колонка)
     n_columns = frame.shape[1] if frame.ndim == 2 else 1
     text = frame.head(rows).to_string()
@@ -77,7 +79,8 @@ def counts(logger: logging.Logger, title: str, values: pd.Series) -> None:
     n = values.value_counts()
     share = (n / n.sum()).round(3)
     summary = pd.DataFrame({"строк": n, "доля": share})
-    # число строк – с разделителем разрядов
+
+    # число строк - с разделителем разрядов
     text = summary.to_string(formatters={"строк": num})
     logger.debug("%s:\n%s\n", title, text)
 
@@ -95,6 +98,7 @@ def matrix(logger: logging.Logger, title: str, values) -> None:
         return
     shape = " x ".join(num(s) for s in values.shape)
     size = int(np.prod(values.shape))
+
     # разреженная матрица хранит число ненулевых сама, у плотной считаем
     if hasattr(values, "nnz"):
         nonzero = values.nnz

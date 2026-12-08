@@ -1,7 +1,6 @@
 import os
 from pathlib import Path
 
-
 # корень бэкенда (uv-проект с data/ и models/): backend/core/src/core/config.py; в контейнере
 # пакет установлен в site-packages, поэтому корень задаётся переменной окружения RECSYS_ROOT
 BACKEND = Path(__file__).resolve().parents[3]

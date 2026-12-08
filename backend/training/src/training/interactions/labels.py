@@ -15,7 +15,7 @@ def mark_positives(rates: pd.DataFrame) -> pd.DataFrame:
     его добавляет add_above_mean после разбиения.
 
     :param rates: Оценки (user_id, anime_id, score, status, ...).
-    :return: Копия rates с колонками p_score8, p_completed, n_dropped, is_positive.
+    :returns: Копия rates с колонками p_score8, p_completed, n_dropped, is_positive.
     """
 
     rates_c = rates.copy()
@@ -29,7 +29,7 @@ def mark_positives(rates: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_above_mean(table: pd.DataFrame, visible: pd.Series) -> pd.DataFrame:
-    """Добавляет `p_above_mean` – оценка выше средней оценки пользователя.
+    """Добавляет `p_above_mean` - оценка выше средней оценки пользователя.
 
     Среднее считается только по строкам с visible=True (train, input), поэтому
     скрытые target-оценки не влияют на флаг. Флаг применяется ко всем строкам.
@@ -37,7 +37,7 @@ def add_above_mean(table: pd.DataFrame, visible: pd.Series) -> pd.DataFrame:
 
     :param table: Таблица с user_id и score.
     :param visible: Маска строк, известных модели (split из VISIBLE_SPLITS).
-    :return: Копия table с колонкой p_above_mean.
+    :returns: Копия table с колонкой p_above_mean.
     """
 
     table = table.copy()

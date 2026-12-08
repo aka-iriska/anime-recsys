@@ -12,7 +12,6 @@ from core import config
 from core.catalog import anime as anime_catalog
 from core.settings import RerankSettings
 
-
 ALS_ARTIFACTS = config.MODELS / "als_v0"  # папка с артефактами iALS для выдачи
 RERANK_ARTIFACTS = config.MODELS / "rerank_v0"  # данные и настройки правил ленты (serving.rerank)
 RANKER_ARTIFACTS = config.MODELS / "ranker_v0"  # CatBoost и данные каталога для признаков пары
@@ -22,9 +21,9 @@ RANKER_ARTIFACTS = config.MODELS / "ranker_v0"  # CatBoost и данные ка�
 class AlsParams:
     """Параметры iALS, нужные для вектора нового пользователя.
 
-    :param alpha: Уверенность просмотра (в implicit: alpha · значение клетки).
-    :param regularization: Штраф за размер вектора.
-    :param factors: Длина векторов.
+    :cvar alpha: Уверенность просмотра (в implicit: alpha · значение клетки).
+    :cvar regularization: Штраф за размер вектора.
+    :cvar factors: Длина векторов.
     """
 
     alpha: float
@@ -70,7 +69,8 @@ def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Seri
     :param manifest: Сводка сборки (дата, версия данных и т. п.).
     """
     path.mkdir(parents=True, exist_ok=True)
-    # приквелы – по строке на пару «аниме, его приквел»
+
+    # приквелы - по строке на пару «аниме, его приквел»
     pairs = [(anime_id, prequel) for anime_id, own in prequels.items() for prequel in sorted(own)]
     pd.DataFrame(pairs, columns=["anime_id", "prequel_id"]).to_csv(path / "prequels.csv", index=False)
     franchise_of.rename_axis("anime_id").reset_index(name="franchise").to_csv(path / "franchise.csv", index=False)
@@ -86,10 +86,10 @@ def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Seri
 class RerankRules:
     """Данные каталога и настройки правил ленты в том виде, в каком их ждёт serving.rerank.rerank.
 
-    :param prequels: anime_id → его прямые приквелы.
-    :param franchise_of: anime_id → франшиза.
-    :param popularity: anime_id → log(1 + число зрителей) по всем пользователям.
-    :param settings: Принятые настройки правил (длина ленты, лимит франшизы, штраф).
+    :cvar prequels: anime_id → его прямые приквелы.
+    :cvar franchise_of: anime_id → франшиза.
+    :cvar popularity: anime_id → log(1 + число зрителей) по всем пользователям.
+    :cvar settings: Принятые настройки правил (длина ленты, лимит франшизы, штраф).
     """
 
     prequels: dict[int, set[int]]
@@ -102,7 +102,7 @@ def load_rerank(path: Path) -> RerankRules:
     """Читает данные и настройки правил ленты.
 
     :param path: Папка артефактов.
-    :return: RerankRules.
+    :returns: RerankRules.
     """
     pairs = pd.read_csv(path / "prequels.csv")
     prequels = pairs.groupby("anime_id")["prequel_id"].apply(set).to_dict()
@@ -120,7 +120,7 @@ def load_als(path: Path) -> tuple[np.ndarray, np.ndarray, pd.DataFrame, AlsParam
     """Читает артефакты iALS.
 
     :param path: Папка артефактов.
-    :return: (item_factors, item_ids, справочник аниме, параметры).
+    :returns: (item_factors, item_ids, справочник аниме, параметры).
     """
 
     item_factors = np.load(path / "item_factors.npy")
@@ -136,13 +136,13 @@ def load_als(path: Path) -> tuple[np.ndarray, np.ndarray, pd.DataFrame, AlsParam
 class RankerArtifacts:
     """Всё, что нужно ranking в выдаче: модель, порядок признаков и данные каталога для признаков.
 
-    :param model: Обученный CatBoostRanker.
-    :param columns: Колонки-признаки в том порядке, в котором модель их ждёт.
-    :param item_features: Признаки аниме каталога (anime.anime_features), индекс anime_id.
-    :param popularity: anime_id → log(1 + число train-зрителей) – признак в том же масштабе,
+    :cvar model: Обученный CatBoostRanker.
+    :cvar columns: Колонки-признаки в том порядке, в котором модель их ждёт.
+    :cvar item_features: Признаки аниме каталога (anime.anime_features), индекс anime_id.
+    :cvar popularity: anime_id → log(1 + число train-зрителей) - признак в том же масштабе,
         что при обучении и оценке модели.
-    :param links: Связи аниме каталога (franchise.load_anime_links): source, anime_id, link.
-    :param genres: Жанры аниме каталога (history.load_anime_genres): anime_id, genre_id.
+    :cvar links: Связи аниме каталога (franchise.load_anime_links): source, anime_id, link.
+    :cvar genres: Жанры аниме каталога (history.load_anime_genres): anime_id, genre_id.
     """
 
     model: CatBoostRanker
@@ -162,6 +162,7 @@ def save_ranker(path: Path, ranker: RankerArtifacts, manifest: dict) -> None:
     """
     path.mkdir(parents=True, exist_ok=True)
     ranker.model.save_model(str(path / "ranker.cbm"))
+
     # порядок признаков: модель применяется к колонкам строго в этом порядке
     categorical = [c for c in ranker.columns if c in anime_catalog.CATEGORICAL_FEATURES]
     features = {"columns": ranker.columns, "categorical": categorical}
@@ -179,13 +180,14 @@ def load_ranker(path: Path) -> RankerArtifacts:
     """Читает CatBoost и данные для его признаков.
 
     :param path: Папка артефактов.
-    :return: RankerArtifacts.
+    :returns: RankerArtifacts.
     """
     model = CatBoostRanker()
     model.load_model(str(path / "ranker.cbm"))
     with (path / "features.json").open(encoding="utf-8") as handle:
         features = json.load(handle)
-    # категории – строки как при обучении: "123" (студия) не должна стать числом, "none" – пропуском
+
+    # категории - строки как при обучении: "123" (студия) не должна стать числом, "none" - пропуском
     text_columns = {c: str for c in features["categorical"]}
     item_features = pd.read_csv(path / "item_features.csv", index_col="anime_id", dtype=text_columns,
                                 keep_default_na=False, na_values=[""])
@@ -199,10 +201,10 @@ def load_ranker(path: Path) -> RankerArtifacts:
 
 
 def load_manifest(path: Path) -> dict:
-    """Сводка сборки артефактов (manifest.json) – для ответа /info.
+    """Сводка сборки артефактов (manifest.json) - для ответа /info.
 
     :param path: Папка артефактов.
-    :return: Содержимое manifest.json.
+    :returns: Содержимое manifest.json.
     """
     with (path / "manifest.json").open(encoding="utf-8") as handle:
         return json.load(handle)

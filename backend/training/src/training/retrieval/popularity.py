@@ -18,7 +18,7 @@ def item_popularity(completed: pd.DataFrame) -> pd.Series:
     кит не перетянул популярность.
 
     :param completed: Строки досмотренного (user_id, anime_id).
-    :return: Series с индексом anime_id; аниме без зрителей в результат не входят.
+    :returns: Series с индексом anime_id; аниме без зрителей в результат не входят.
     """
     viewers = completed.groupby("anime_id")["user_id"].nunique()
     return np.log1p(viewers).rename("popularity")
@@ -31,7 +31,7 @@ def popularity_scores(table: pd.DataFrame) -> pd.Series:
     сюда попасть не должны (утечка).
 
     :param table: Таблица взаимодействий (user_id, anime_id, status, split, ...).
-    :return: Результат item_popularity по train-строкам; аниме без train-зрителей не входят.
+    :returns: Результат item_popularity по train-строкам; аниме без train-зрителей не входят.
     """
     mask = (table["split"] == "train") & (table["status"] == "completed")
     train_completed = table[mask]
@@ -57,7 +57,8 @@ def make_popularity_ranker(scores: pd.Series) -> Ranker:
         # Популярность каждого кандидата.
         # Аниме, которого нет в scores (никто из train его не досмотрел), получает 0 вместо пропуска.
         values = scores.reindex(candidates).fillna(0).to_numpy()
-        # по убыванию популярности, при равенстве – по anime_id
+
+        # по убыванию популярности, при равенстве - по anime_id
         return protocol.rank_by_values(candidates, values)
 
     return ranker
@@ -76,6 +77,7 @@ def main(group: str = "val") -> None:
         "random": make_random_ranker(),
         "popularity": make_popularity_ranker(scores),
     }
+
     # одна и та же оценка для всех моделей на одних и тех же пользователях
     metrics_by_model = {}
     for name, ranker in rankers.items():
@@ -87,6 +89,6 @@ def main(group: str = "val") -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

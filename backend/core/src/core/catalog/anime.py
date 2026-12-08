@@ -17,13 +17,14 @@ def load_anime() -> pd.DataFrame:
     Сознательно не загружаем score, status, episodes_aired: это текущее состояние сайта,
     на момент рекомендации его не было (утечка из будущего).
 
-    :return: DataFrame с колонками anime_id, kind, rating, origin, episodes, duration,
-        aired_on, studio_id (первая студия аниме; у части аниме студии нет – NaN).
+    :returns: DataFrame с колонками anime_id, kind, rating, origin, episodes, duration,
+        aired_on, studio_id (первая студия аниме; у части аниме студии нет - NaN).
     """
     anime = pd.read_csv(
         config.SOURCE / "anime.csv",
         usecols=["anime_id", "kind", "rating", "origin", "episodes", "duration", "aired_on"],
     )
+
     # первая студия каждого аниме
     anime_studios = pd.read_csv(config.SOURCE / "anime_studios.csv")
     first_studio = anime_studios.groupby("anime_id")["studio_id"].first()
@@ -36,26 +37,30 @@ def anime_features(anime: pd.DataFrame) -> pd.DataFrame:
 
     Числовые: год выхода, число серий, длительность серии и общая длительность в минутах
     (0 в исходных полях означает «нет данных», поэтому заменяется на NaN). Категориальные
-    (строки, пропуск – "unknown"): тип, возрастной рейтинг, первоисточник, первая студия.
+    (строки, пропуск - "unknown"): тип, возрастной рейтинг, первоисточник, первая студия.
 
     :param anime: Результат load_anime (anime_id, kind, rating, origin, episodes, duration,
         aired_on, studio_id).
-    :return: DataFrame с индексом anime_id: year, episodes, duration, total_minutes, kind,
+    :returns: DataFrame с индексом anime_id: year, episodes, duration, total_minutes, kind,
         rating, origin, studio.
     """
     index = pd.Index(anime["anime_id"].to_numpy(), name="anime_id")
     features = pd.DataFrame(index=index)
-    # год выхода – первые 4 символа даты начала показа
+
+    # год выхода - первые 4 символа даты начала показа
     year_text = anime["aired_on"].str[:4]
     year = pd.to_numeric(year_text, errors="coerce")
     features["year"] = year.to_numpy()
-    # 0 серий или 0 минут – это пропуск данных, а не настоящий ноль
+
+    # 0 серий или 0 минут - это пропуск данных, а не настоящий ноль
     episodes = anime["episodes"].replace(0, np.nan).to_numpy(dtype=float)
     duration = anime["duration"].replace(0, np.nan).to_numpy(dtype=float)
     features["episodes"] = episodes
     features["duration"] = duration
+
     # сколько минут займёт просмотр целиком
     features["total_minutes"] = episodes * duration
+
     # категориальные признаки CatBoost закодирует сам; ему нужны строки без пропусков
     for column in ("kind", "rating", "origin"):
         features[column] = anime[column].fillna("unknown").astype(str).to_numpy()
@@ -66,10 +71,10 @@ def anime_features(anime: pd.DataFrame) -> pd.DataFrame:
 
 
 def studio_name(studio_id: float) -> str:
-    """Студия как категория для CatBoost: id строкой, пропуск – "unknown".
+    """Студия как категория для CatBoost: id строкой, пропуск - "unknown".
 
     :param studio_id: id студии (NaN, если студии нет).
-    :return: Строка.
+    :returns: Строка.
     """
     if pd.isna(studio_id):
         return "unknown"
@@ -80,13 +85,13 @@ CATEGORICAL_FEATURES: list[str] = ["kind", "rating", "origin", "studio"]
 
 
 def categorical_as_text(features: pd.DataFrame) -> pd.DataFrame:
-    """Категориальные колонки – обычные строки, пропуск – "unknown".
+    """Категориальные колонки - обычные строки, пропуск - "unknown".
 
     CatBoost не принимает NaN в категориальных признаках. Одна функция для обучения и выдачи:
     так модель в сервисе получает категории в том же виде, что при обучении.
 
     :param features: Таблица признаков.
-    :return: Копия таблицы, где колонки из CATEGORICAL_FEATURES приведены к строкам.
+    :returns: Копия таблицы, где колонки из CATEGORICAL_FEATURES приведены к строкам.
     """
     features = features.copy()
     categorical = features.columns.intersection(CATEGORICAL_FEATURES)

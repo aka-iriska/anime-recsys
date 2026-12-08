@@ -7,12 +7,10 @@ import pandas as pd
 
 from core import logs
 from core.settings import EVALUATION
+from core.validation import require
 from training.evaluation import protocol
 from training.interactions import store
 from training.retrieval import popularity
-from core.validation import require
-
-
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -24,17 +22,19 @@ def build_matrix(rows: pd.DataFrame, item_ids: np.ndarray) -> tuple[np.ndarray, 
     Общий шаг для офлайн-оценки (train-пользователи) и итоговой модели (все пользователи):
     различается только то, какие строки передаются.
 
-    :param rows: Строки (user_id, anime_id) – обычно досмотренное.
+    :param rows: Строки (user_id, anime_id) - обычно досмотренное.
     :param item_ids: Отсортированные anime_id каталога (порядок столбцов).
-    :return: (matrix, user_ids): matrix формы (n_users, n_items) из 0.0 и 1.0 типа float32,
-        строки – отсортированные user_ids.
+    :returns: (matrix, user_ids): matrix формы (n_users, n_items) из 0.0 и 1.0 типа float32,
+        строки - отсортированные user_ids.
     """
     user_column = rows["user_id"].to_numpy()
     anime_column = rows["anime_id"].to_numpy()
     user_ids = np.sort(np.unique(user_column))
+
     # номер строки и столбца для каждой пары
     row_index = np.searchsorted(user_ids, user_column)
     column_index = np.searchsorted(item_ids, anime_column)
+
     # 1 там, где пользователь досмотрел аниме
     matrix = np.zeros((len(user_ids), len(item_ids)), dtype=np.float32)
     matrix[row_index, column_index] = 1.0
@@ -48,8 +48,8 @@ def build_train_matrix(
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: Массив anime_id допустимого каталога.
-    :return: (matrix, user_ids, item_ids): matrix формы (n_users, n_items) из 0.0 и 1.0
-        типа float32; строки соответствуют отсортированным user_ids, столбцы –
+    :returns: (matrix, user_ids, item_ids): matrix формы (n_users, n_items) из 0.0 и 1.0
+        типа float32; строки соответствуют отсортированным user_ids, столбцы -
         отсортированным item_ids. Память: n_users × n_items × 4 байта (~40 МБ).
     """
     train = table[(table["split"] == "train") & (table["status"] == "completed")]
@@ -67,7 +67,7 @@ def user_weights(matrix: np.ndarray, form: int = 0) -> np.ndarray:
         где 0 - 1/n;
         1 - 1/sqrt(n);
         2 - 1/log(1 + n).
-    :return: Вектор формы (n_users,) из положительных чисел.
+    :returns: Вектор формы (n_users,) из положительных чисел.
     """
 
     completed = matrix.sum(axis=1)  # сумма строки: сколько аниме досмотрел каждый пользователь
@@ -84,10 +84,10 @@ def item_similarity(matrix: np.ndarray, weights: np.ndarray) -> np.ndarray:
 
     :param matrix: Матрица (n_users, n_items) из build_train_matrix с 1, если человек посмотрел аниме и 0, если нет.
     :param weights: Вес каждого пользователя, форма (n_users,).
-    :return: Матрица (n_items, n_items) типа float32: симметричная, значения от 0
+    :returns: Матрица (n_items, n_items) типа float32: симметричная, значения от 0
         до 1, на диагонали 0 (аниме не должно быть похоже само на себя).
 
-    Что считаем: для пары аниме A и B – взвешенное число общих зрителей,
+    Что считаем: для пары аниме A и B - взвешенное число общих зрителей,
     делённое на корень из произведения взвешенных размеров их аудиторий
     (нормировка на популярность, чтобы хиты не были «похожи на всё»).
     """
@@ -132,11 +132,12 @@ def build_histories(table: pd.DataFrame, group: str, item_ids: np.ndarray) -> di
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param group: 'val' или 'test'.
     :param item_ids: Отсортированный массив anime_id (порядок столбцов матрицы).
-    :return: {user_id: массив индексов столбцов}; досмотренное из input
+    :returns: {user_id: массив индексов столбцов}; досмотренное из input
         (protocol.completed_input), спрятанные target сюда не попадают.
     """
     completed = protocol.completed_input(table, group)
     histories = {user_id: np.searchsorted(item_ids, anime_ids) for user_id, anime_ids in completed.items()}
+
     # размеры историй для лога (только для отладки)
     if logger.isEnabledFor(logging.DEBUG):
         sizes = pd.Series({u: len(h) for u, h in histories.items()}, name="аниме в истории")
@@ -151,9 +152,9 @@ def score_candidates(similarity: np.ndarray, history: np.ndarray) -> np.ndarray:
     :param similarity: Матрица сходства (n_items, n_items).
     :param history: Индексы столбцов (не anime_id) аниме, которые досмотрел
         пользователь; может быть пустым.
-    :return: Вектор формы (n_items,): чем больше, тем лучше кандидат.
+    :returns: Вектор формы (n_items,): чем больше, тем лучше кандидат.
 
-    Идея: балл аниме – сумма его сходств с тем, что пользователь уже досмотрел.
+    Идея: балл аниме - сумма его сходств с тем, что пользователь уже досмотрел.
 
     Подсказки:
     - Выбери строки матрицы для history и просуммируй их по оси 0.
@@ -166,6 +167,7 @@ def score_candidates(similarity: np.ndarray, history: np.ndarray) -> np.ndarray:
     """
     # для каждого пользователя в history смотрим его историю
     taste = similarity[history].sum(axis=0) # общий вектор "вкуса" пользователя
+
     # по этой истории в матрице similarity находим похожие аниме
     return taste
 
@@ -192,7 +194,7 @@ def make_item_knn_ranker(
     :param audience: Число train-пользователей, досмотревших каждое аниме, форма
         (n_items,); нужно, если alpha > 0 (matrix.sum(axis=0)).
     :param alpha: Сила поправки на популярность, не меньше 0.
-    :return: Функция ranker(user_id, candidates).
+    :returns: Функция ranker(user_id, candidates).
     """
     empty = np.array([], dtype=int)
     if alpha > 0:
@@ -203,6 +205,7 @@ def make_item_knn_ranker(
         # сумма сходств каждого аниме с историей пользователя
         history = histories.get(user_id, empty)
         scores = score_candidates(similarity, history)
+
         # поправка на популярность: популярные аниме делим на большее число
         if alpha > 0:
             scores = scores / penalty
@@ -214,10 +217,10 @@ def make_item_knn_ranker(
 def check_criterion(results: pd.DataFrame, model: str, baseline: str = "popularity") -> dict[str, bool]:
     """Проверяет критерий успеха: точность не ниже EVALUATION.accuracy_share от baseline, покрытие в EVALUATION.coverage_factor раз больше.
 
-    :param results: Таблица метрик (колонки – модели, строки – метрики).
+    :param results: Таблица метрик (колонки - модели, строки - метрики).
     :param model: Название оцениваемой модели.
     :param baseline: Название опорной модели.
-    :return: {'accuracy': bool, 'coverage': bool}.
+    :returns: {'accuracy': bool, 'coverage': bool}.
     """
     ndcg_min = EVALUATION.accuracy_share * results.loc["ndcg@10", baseline]
     coverage_min = EVALUATION.coverage_factor * results.loc["coverage@10", baseline]
@@ -245,6 +248,7 @@ def main(group: str = "val") -> None:
         "popularity": popularity.make_popularity_ranker(popularity_scores),
         "item_knn": make_item_knn_ranker(similarity, item_ids, histories),
     }
+
     # одна и та же оценка для всех моделей на одних и тех же пользователях
     metrics_by_model = {}
     for name, ranker in rankers.items():
@@ -259,6 +263,6 @@ def main(group: str = "val") -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

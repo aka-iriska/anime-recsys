@@ -1,12 +1,12 @@
 # Бэкенд ленты: только пакет serving (+ core). Кода и библиотек обучения в образе нет.
-# Контекст сборки – папка backend/: docker compose build backend (из корня репозитория)
+# Контекст сборки - папка backend/: docker compose build backend (из корня репозитория)
 
 # 1. сборка окружения: uv ставит serving и его зависимости по lock-файлу
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS build
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 
-# описания workspace нужны uv целиком, а исходники – только core и serving
+# описания workspace нужны uv целиком, а исходники - только core и serving
 COPY pyproject.toml uv.lock ./
 COPY core/pyproject.toml core/pyproject.toml
 COPY serving/pyproject.toml serving/pyproject.toml

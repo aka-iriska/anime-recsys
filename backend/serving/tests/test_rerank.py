@@ -3,8 +3,7 @@ import pandas as pd
 
 from serving.rerank import allowed_by_prequel, rerank
 
-
-# пять кандидатов: 1, 2, 3 – одна франшиза, 4 и 5 – сами по себе; баллы по убыванию
+# пять кандидатов: 1, 2, 3 - одна франшиза, 4 и 5 - сами по себе; баллы по убыванию
 ANIME = np.array([1, 2, 3, 4, 5])
 SCORES = np.array([5.0, 4.0, 3.0, 2.0, 1.0])
 FLAT_POPULARITY = np.zeros(5)

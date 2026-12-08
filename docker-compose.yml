@@ -5,7 +5,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./backend/models:/app/models:ro  # артефакты модели: переобучили – перезапустили контейнер, пересборка не нужна
+      - ./backend/models:/app/models:ro  # артефакты модели: переобучили - перезапустили контейнер, пересборка не нужна
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s

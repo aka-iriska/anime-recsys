@@ -15,8 +15,8 @@ def build_catalog(anime: pd.DataFrame, rates: pd.DataFrame) -> set[int]:
     которые можно использовать в качестве кандидатов для рекомендательной системы.
 
     :param anime: (anime_id, kind).
-    :param rates: Оценки, по которым считается порог (в пайплайне – train-строки).
-    :return: Множество уникальных anime_id
+    :param rates: Оценки, по которым считается порог (в пайплайне - train-строки).
+    :returns: Множество уникальных anime_id
     """
 
     mask = anime["kind"].isin(PROTOCOL.kept_kinds)
@@ -27,7 +27,7 @@ def build_catalog(anime: pd.DataFrame, rates: pd.DataFrame) -> set[int]:
     completed_counts = completed.groupby("anime_id").size()  # completed на аниме
     popular = completed_counts[completed_counts >= PROTOCOL.min_completed_per_anime].index
 
-    # в каталоге – аниме, прошедшие оба условия
+    # в каталоге - аниме, прошедшие оба условия
     good_kind_ids = set(good_kind.tolist())
     popular_ids = set(popular.tolist())
     catalog = good_kind_ids & popular_ids

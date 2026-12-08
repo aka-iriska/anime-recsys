@@ -1,4 +1,4 @@
-# Фронтенд: статические файлы за nginx. Сборка не нужна – обычный HTML, CSS и JavaScript.
+# Фронтенд: статические файлы за nginx. Сборка не нужна - обычный HTML, CSS и JavaScript.
 FROM nginx:1.27-alpine
 COPY index.html app.css app.js config.js /usr/share/nginx/html/
 COPY assets /usr/share/nginx/html/assets

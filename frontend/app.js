@@ -1,8 +1,7 @@
-// Лента аниме: история хранится в браузере, лента и поиск – запросы к API (serving.api).
 const API = (window.API_URL || "http://localhost:8000").replace(/\/$/, "");
 const STORAGE_KEY = "anime-feed-state";
 
-// состояние: досмотренное и скрытое – {anime_id, title}
+// состояние: досмотренное и скрытое - {anime_id, title}
 let state = loadState();
 
 function loadState() {
@@ -10,7 +9,7 @@ function loadState() {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (saved && Array.isArray(saved.history) && Array.isArray(saved.excluded)) return saved;
   } catch (error) {
-    // нет доступа к хранилищу или испорченные данные – начинаем с пустой истории
+    // нет доступа к хранилищу или испорченные данные - начинаем с пустой истории
   }
   return { history: [], excluded: [] };
 }
@@ -98,7 +97,7 @@ function renderFeed(feed) {
     poster.setAttribute("aria-label", `${anime.title} на Shikimori`);
     card.querySelector(".feed-card__fallback").textContent = anime.title;
     const image = card.querySelector("img");
-    // нет постера или он не загрузился – показываем название на фоне
+    // нет постера или он не загрузился - показываем название на фоне
     // в карточке постер крупнее превью (превью 225 px растягивалось бы)
     const posterUrl = anime.poster_main_url || anime.poster_url;
     if (posterUrl) {
@@ -285,7 +284,7 @@ document.getElementById("reset").addEventListener("click", () => {
   loadFeed();
 });
 
-// ?history=1,30,47 – открыть ленту с этой историей (ссылка для демо); иначе – сохранённая в браузере
+// ?history=1,30,47 - открыть ленту с этой историей (ссылка для демо); иначе - сохранённая в браузере
 async function historyFromUrl() {
   const raw = new URLSearchParams(location.search).get("history");
   if (!raw) return;

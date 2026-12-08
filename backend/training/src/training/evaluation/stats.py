@@ -12,9 +12,9 @@ from core.config import SEED
 class Estimate:
     """Среднее по пользователям и его 95% интервал (bootstrap).
 
-    :param mean: Среднее.
-    :param low: Нижняя граница интервала.
-    :param high: Верхняя граница интервала.
+    :cvar mean: Среднее.
+    :cvar low: Нижняя граница интервала.
+    :cvar high: Верхняя граница интервала.
     """
 
     mean: float
@@ -23,7 +23,7 @@ class Estimate:
 
     @property
     def significant(self) -> bool:
-        """Интервал не содержит 0 – для разницы это значит «не объясняется шумом»."""
+        """Интервал не содержит 0 - для разницы это значит «не объясняется шумом»."""
         return self.low > 0 or self.high < 0
 
 
@@ -31,8 +31,8 @@ class Estimate:
 class Comparison:
     """Модель рядом с опорной: её оценка и парная разница с опорной на тех же пользователях.
 
-    :param value: Оценка метрики модели.
-    :param diff: Оценка разницы «модель − опорная».
+    :cvar value: Оценка метрики модели.
+    :cvar diff: Оценка разницы «модель − опорная».
     """
 
     value: Estimate
@@ -48,18 +48,20 @@ def bootstrap_ci(
     :param n_boot: Сколько раз повторять выборку.
     :param confidence: Уровень доверия (0.95 даёт границы по 2,5% и 97,5%).
     :param seed: Зерно генератора случайных чисел (результат должен воспроизводиться).
-    :return: (нижняя граница, верхняя граница) интервала для среднего.
+    :returns: (нижняя граница, верхняя граница) интервала для среднего.
 
     Идея: повторяем много раз «как будто у нас другая выборка пользователей»: выбираем
     n_users значений из values С ВОЗВРАЩЕНИЕМ (один пользователь может попасть дважды,
     другой ни разу), считаем среднее. Получаем n_boot средних; их разброс и есть оценка
-    шума. Границы интервала – квантили этих средних.
+    шума. Границы интервала - квантили этих средних.
     """
     rng = np.random.default_rng(seed)
+
     # n_boot выборок пользователей с возвращением и среднее каждой
     samples = rng.choice(values, size=(n_boot, len(values)), replace=True)
     means = samples.mean(axis=1)
-    # границы – квантили средних
+
+    # границы - квантили средних
     tail = (1 - confidence) / 2
     lo, hi = np.quantile(means, [tail, 1 - tail])
     return float(lo), float(hi)
@@ -78,7 +80,7 @@ def paired_bootstrap_diff(
     :param values_a: Метрика первой модели по пользователям (индекс user_id).
     :param values_b: Метрика второй модели по тем же пользователям.
     :param kwargs: Параметры для bootstrap_ci (n_boot, confidence, seed).
-    :return: (средняя разница, нижняя граница, верхняя граница).
+    :returns: (средняя разница, нижняя граница, верхняя граница).
     """
     if not values_a.index.equals(values_b.index):
         raise ValueError("Models must be evaluated on the same users in the same order")
@@ -91,7 +93,7 @@ def summarize(values: pd.Series) -> Estimate:
     """Среднее метрики по пользователям и его 95% интервал.
 
     :param values: Метрика по пользователям.
-    :return: Estimate.
+    :returns: Estimate.
     """
     array = np.asarray(values)
     low, high = bootstrap_ci(array)
@@ -99,11 +101,11 @@ def summarize(values: pd.Series) -> Estimate:
 
 
 def compare(values: pd.Series, reference: pd.Series) -> Comparison:
-    """Оценка модели и её парная разница с опорной – одна форма для всех таблиц сравнения.
+    """Оценка модели и её парная разница с опорной - одна форма для всех таблиц сравнения.
 
     :param values: Метрика модели по пользователям (индекс user_id).
     :param reference: Метрика опорной модели по тем же пользователям.
-    :return: Comparison.
+    :returns: Comparison.
     """
     value = summarize(values)
     mean, low, high = paired_bootstrap_diff(values, reference)
@@ -113,7 +115,7 @@ def compare(values: pd.Series, reference: pd.Series) -> Comparison:
 
 def independent_bootstrap_diff(values_a: pd.Series, values_b: pd.Series, n_boot: int = 2000,
                                confidence: float = 0.95, seed: int = SEED) -> Estimate:
-    """Разница средних двух НЕЗАВИСИМЫХ групп пользователей и её интервал – как в A/B-тесте.
+    """Разница средних двух НЕЗАВИСИМЫХ групп пользователей и её интервал - как в A/B-тесте.
 
     В A/B каждый пользователь видит только один вариант, поэтому парных разниц нет: группы
     перевыбираются с возвращением отдельно, и разброс разницы средних шире, чем в парном
@@ -124,12 +126,13 @@ def independent_bootstrap_diff(values_a: pd.Series, values_b: pd.Series, n_boot:
     :param n_boot: Сколько раз повторять выборку.
     :param confidence: Уровень доверия.
     :param seed: Зерно генератора.
-    :return: Estimate разницы «a − b».
+    :returns: Estimate разницы «a − b».
     """
     rng = np.random.default_rng(seed)
     a = np.asarray(values_a, dtype=float)
     b = np.asarray(values_b, dtype=float)
-    # каждая группа перевыбирается отдельно, разница – по средним
+
+    # каждая группа перевыбирается отдельно, разница - по средним
     means_a = rng.choice(a, size=(n_boot, len(a)), replace=True).mean(axis=1)
     means_b = rng.choice(b, size=(n_boot, len(b)), replace=True).mean(axis=1)
     diffs = means_a - means_b

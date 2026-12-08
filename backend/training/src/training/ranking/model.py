@@ -4,20 +4,19 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
 import optuna
+import pandas as pd
 from catboost import CatBoostRanker, Pool
 
-from training.evaluation import metrics, protocol, stats
-from training.interactions import store
 from core import config, logs
 from core.catalog import anime, franchise, history, pairs
 from core.catalog.pairs import BASE_GROUPS, FEATURE_GROUPS, group_columns
 from core.settings import PROTOCOL, RANKING
 from core.validation import require
+from training.evaluation import metrics, protocol, stats
+from training.interactions import store
 from training.ranking import dataset as rd
 from training.retrieval.popularity import item_popularity
-
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -27,10 +26,10 @@ logger = logging.getLogger(__name__)
 class RankingInputs:
     """Данные, из которых собираются признаки ranking.
 
-    :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param item_ids: anime_id каталога по порядку.
-    :param candidates: Кандидаты из config.RANKING_DATA.
-    :param users: Результат rd.split_train_users (те же части, что при сборке датасета).
+    :cvar table: Таблица взаимодействий из config.INTERACTIONS.
+    :cvar item_ids: anime_id каталога по порядку.
+    :cvar candidates: Кандидаты из config.RANKING_DATA.
+    :cvar users: Результат rd.split_train_users (те же части, что при сборке датасета).
     """
 
     table: pd.DataFrame
@@ -43,8 +42,8 @@ class RankingInputs:
 class ValEvaluation:
     """Метрики итогового списка на val по каждому пользователю.
 
-    :param baseline: Порядок iALS (опорная линия).
-    :param catboost: Порядок модели.
+    :cvar baseline: Порядок iALS (опорная линия).
+    :cvar catboost: Порядок модели.
     """
 
     baseline: pd.DataFrame
@@ -55,11 +54,11 @@ class ValEvaluation:
 class RunResult:
     """Результат run: модель, её данные, метрики на val и важность признаков.
 
-    :param model: Обученная модель.
-    :param data: Результат prepare.
-    :param columns: Колонки-признаки.
-    :param evaluation: Метрики на val (evaluate_on_val).
-    :param importance: Важность признаков по убыванию.
+    :cvar model: Обученная модель.
+    :cvar data: Результат prepare.
+    :cvar columns: Колонки-признаки.
+    :cvar evaluation: Метрики на val (evaluate_on_val).
+    :cvar importance: Важность признаков по убыванию.
     """
 
     model: CatBoostRanker
@@ -73,34 +72,35 @@ def popularity_by_fold(table: pd.DataFrame, users: dict[int, rd.UserSplit]) -> p
     """log(1 + число train-зрителей аниме) отдельно для каждой части без её пользователей.
 
     Для train-пользователей части f популярность считается по всем train-пользователям, кроме
-    части f (их спрятанные просмотры иначе попали бы в признак). Для val (fold = -1) – по всем
+    части f (их спрятанные просмотры иначе попали бы в признак). Для val (fold = -1) - по всем
     train-пользователям.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param users: Результат rd.split_train_users (у кого какая часть).
-    :return: DataFrame с колонками fold, anime_id, popularity.
+    :returns: DataFrame с колонками fold, anime_id, popularity.
     """
     # все досмотренные train-пользователями аниме
     is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
     completed = table[is_train_completed]
 
-    # часть каждого просмотра: часть его пользователя, -1 – пользователь не попал в части
+    # часть каждого просмотра: часть его пользователя, -1 - пользователь не попал в части
     fold_of_user = {user_id: user.fold for user_id, user in users.items()}
     user_fold = completed["user_id"].map(fold_of_user).fillna(-1).astype(int)
 
     frames = []
     for fold in [-1, *range(RANKING.n_folds)]:
-        # для val считаем по всем, для части f – без её пользователей
+        # для val считаем по всем, для части f - без её пользователей
         if fold == -1:
             rows = completed
         else:
             rows = completed[user_fold != fold]
-        # популярность – то же определение, что у baseline и штрафа в выдаче
+
+        # популярность - то же определение, что у baseline и штрафа в выдаче
         popularity = item_popularity(rows)
         frame = pd.DataFrame({"fold": fold, "anime_id": popularity.index, "popularity": popularity.to_numpy()})
         frames.append(frame)
     result = pd.concat(frames, ignore_index=True)
-    logs.table(logger, "популярность по частям: log(1 + зрителей), fold = -1 – для val", result)
+    logs.table(logger, "популярность по частям: log(1 + зрителей), fold = -1 - для val", result)
     return result
 
 
@@ -110,12 +110,14 @@ def build_features(candidates: pd.DataFrame, item_features: pd.DataFrame, popula
     :param candidates: Кандидаты из config.RANKING_DATA (group, fold, user_id, anime_id, retrieval_score, ...).
     :param item_features: Результат anime_features, индекс anime_id.
     :param popularity: Результат popularity_by_fold.
-    :return: Кандидаты с добавленными колонками-признаками, тот же порядок строк.
+    :returns: Кандидаты с добавленными колонками-признаками, тот же порядок строк.
     """
-    # популярность берём из своей части: для train – без своих пользователей, для val – по всем
+    # популярность берём из своей части: для train - без своих пользователей, для val - по всем
     out = candidates.merge(popularity, on=["fold", "anime_id"], how="left")
+
     # аниме без train-зрителей в своей части: популярность 0
     out["popularity"] = out["popularity"].fillna(0.0)
+
     # признаки аниме одинаковы для всех пользователей
     out = out.merge(item_features, left_on="anime_id", right_index=True, how="left")
     return out
@@ -124,7 +126,7 @@ def build_features(candidates: pd.DataFrame, item_features: pd.DataFrame, popula
 def load_favourites() -> pd.DataFrame:
     """Избранные аниме пользователей из снимка данных.
 
-    :return: DataFrame с колонками user_id, anime_id (в таблице есть и персонажи, люди, манга –
+    :returns: DataFrame с колонками user_id, anime_id (в таблице есть и персонажи, люди, манга -
         они отброшены).
     """
     favourites = pd.read_csv(config.SOURCE / "user_favourites.csv")
@@ -134,15 +136,15 @@ def load_favourites() -> pd.DataFrame:
 
 
 def make_pool(data: pd.DataFrame, columns: list[str], partial: bool = False) -> Pool:
-    """Pool CatBoost: строки одного пользователя идут подряд, group_id – пользователь.
+    """Pool CatBoost: строки одного пользователя идут подряд, group_id - пользователь.
 
     По умолчанию требует полный набор признаков из FEATURE_GROUPS: так CatBoost нельзя
     случайно обучить или применить без признаков пары (франшиза, жанры, профиль, избранное).
 
     :param data: Таблица признаков с колонками group, user_id, retrieval_rank и label.
     :param columns: Колонки-признаки, обычно все: group_columns(list(FEATURE_GROUPS)).
-    :param partial: True – разрешить неполный набор; только для сравнений (ablation, шаг 2).
-    :return: Pool для обучения CatBoostRanker.
+    :param partial: True - разрешить неполный набор; только для сравнений (ablation, шаг 2).
+    :returns: Pool для обучения CatBoostRanker.
     """
     # каких признаков из полного набора не хватает; без явного partial=True это ошибка
     full = group_columns(list(FEATURE_GROUPS))
@@ -153,6 +155,7 @@ def make_pool(data: pd.DataFrame, columns: list[str], partial: bool = False) -> 
     # CatBoost требует, чтобы строки одного списка (пользователя) шли подряд
     data = data.sort_values(["group", "user_id", "retrieval_rank"])
     features = anime.categorical_as_text(data[columns])
+
     # идентификатор списка: группа и пользователь (train и val не смешиваются)
     group_id = data["group"] + "_" + data["user_id"].astype(str)
     cat_features = [c for c in columns if c in anime.CATEGORICAL_FEATURES]
@@ -168,11 +171,11 @@ def train_ranker(train_pool: Pool, params: dict | None = None, eval_pool: Pool |
 
     :param train_pool: Pool из make_pool по строкам group == "train".
     :param params: Параметры CatBoost (iterations, learning_rate, depth, l2_leaf_reg,
-        random_seed, ...); None – значения по умолчанию из констант модуля.
-    :param eval_pool: Pool для ранней остановки по NDCG@10; None – без ранней остановки.
-    :return: Обученная модель.
+        random_seed, ...); None - значения по умолчанию из констант модуля.
+    :param eval_pool: Pool для ранней остановки по NDCG@10; None - без ранней остановки.
+    :returns: Обученная модель.
     """
-    # значения по умолчанию, поверх них – переданные параметры
+    # значения по умолчанию, поверх них - переданные параметры
     defaults = {"iterations": RANKING.iterations, "learning_rate": RANKING.learning_rate, "depth": RANKING.depth, "random_seed": PROTOCOL.seed}
     overrides = params or {}
     params = {**defaults, **overrides}
@@ -194,7 +197,7 @@ def train_ranker(train_pool: Pool, params: dict | None = None, eval_pool: Pool |
 
 
 class SeedEnsemble:
-    """Несколько CatBoost, обученных одинаково, но с разными seed; балл – среднее их баллов.
+    """Несколько CatBoost, обученных одинаково, но с разными seed; балл - среднее их баллов.
 
     Обучение CatBoost случайно (какие пары кандидатов YetiRank сравнивает, случайность при
     выборе разбиений), поэтому модели с разными seed ошибаются по-разному. Среднее их баллов
@@ -212,13 +215,14 @@ class SeedEnsemble:
         """Средний балл моделей ансамбля для каждой строки.
 
         :param features: Признаки в том же виде, что для одной модели (после categorical_as_text).
-        :return: Вектор формы (len(features),).
+        :returns: Вектор формы (len(features),).
         """
         # баллы каждой модели: матрица (n_models, n_rows)
         per_model = []
         for model in self.models:
             per_model.append(model.predict(features))
         scores = np.stack(per_model)
+
         # среднее по моделям
         return scores.mean(axis=0)
 
@@ -230,8 +234,8 @@ def train_seed_ensemble(train_pool: Pool, seeds: list[int], params: dict | None 
 
     :param train_pool: Pool из make_pool по строкам group == "train".
     :param seeds: Значения random_seed, по одному на модель.
-    :param params: Общие параметры CatBoost; None – по умолчанию.
-    :return: SeedEnsemble из len(seeds) моделей.
+    :param params: Общие параметры CatBoost; None - по умолчанию.
+    :returns: SeedEnsemble из len(seeds) моделей.
     """
     models = []
     for seed in seeds:
@@ -253,13 +257,14 @@ def list_metrics(scored: pd.DataFrame, score_column: str, cases: dict, ks=(10, 2
     :param score_column: Колонка, по убыванию которой упорядочиваем кандидатов.
     :param cases: Результат protocol.build_cases: {user_id: (seen, targets)}.
     :param ks: Значения k для метрик.
-    :return: DataFrame: индекс user_id, колонки recall@k, hit_rate@k, ndcg@k.
+    :returns: DataFrame: индекс user_id, колонки recall@k, hit_rate@k, ndcg@k.
     """
     rows = {}
     for user_id, group in scored.groupby("user_id"):
         # лента пользователя: кандидаты по убыванию балла
         ordered = group.sort_values(score_column, ascending=False, kind="stable")
         ranked = ordered["anime_id"].to_numpy()
+
         # метрики по спрятанным ответам пользователя при каждом k
         hidden = cases[user_id][1]
         rows[user_id] = metrics.ranked_metrics(ranked, hidden, ks)
@@ -269,15 +274,17 @@ def list_metrics(scored: pd.DataFrame, score_column: str, cases: dict, ks=(10, 2
 def load_ranking_inputs() -> RankingInputs:
     """Данные, из которых собираются признаки: протокол, кандидаты и части train-пользователей.
 
-    :return: RankingInputs.
+    :returns: RankingInputs.
     """
     table, catalog = store.load_interactions()
     candidates = pd.read_csv(rd.OUTPUT / "candidates.csv")
+
     # train-пользователи в порядке строк матрицы (как в knn.build_train_matrix)
     is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
     train_user_ids = table.loc[is_train_completed, "user_id"].unique()
     matrix_users = np.sort(train_user_ids)
     item_ids = np.sort(catalog)
+
     # те же части train-пользователей, что при сборке датасета
     users = rd.split_train_users(table, item_ids, matrix_users)
     return RankingInputs(table=table, item_ids=item_ids, candidates=candidates, users=users)
@@ -292,7 +299,7 @@ def assemble_features(candidates: pd.DataFrame, table: pd.DataFrame, item_ids: n
     :param item_ids: anime_id каталога по порядку.
     :param users: Результат rd.split_train_users.
     :param group: Проверочная группа, для которой берутся input-истории: "val" или "test".
-    :return: Кандидаты с колонками всех групп FEATURE_GROUPS.
+    :returns: Кандидаты с колонками всех групп FEATURE_GROUPS.
     """
     # популярность без пользователей своей части (иначе утечка)
     popularity = popularity_by_fold(table, users)
@@ -313,7 +320,7 @@ def assemble_features(candidates: pd.DataFrame, table: pd.DataFrame, item_ids: n
     by_pair = pairs.pair_features(candidates, histories, favourites, item_features, links, genres)
     data = data.merge(by_pair, on=["user_id", "anime_id"], how="left")
 
-    # признаки франшизы посчитаны для каждой пары (нет связей – 0); NaN значит, что пара не нашлась
+    # признаки франшизы посчитаны для каждой пары (нет связей - 0); NaN значит, что пара не нашлась
     missing = data[franchise.FEATURES].isna().any(axis=1)
     n_missing = int(missing.sum())
     require(n_missing == 0, f"У {n_missing} кандидатов не посчитаны признаки пары")
@@ -323,7 +330,7 @@ def assemble_features(candidates: pd.DataFrame, table: pd.DataFrame, item_ids: n
 def prepare() -> tuple[pd.DataFrame, list[str]]:
     """Кандидаты из config.RANKING_DATA со всеми признаками: iALS, популярность, аниме и признаки пары.
 
-    :return: (data, columns): таблица всех кандидатов (train и val) с признаками и список
+    :returns: (data, columns): таблица всех кандидатов (train и val) с признаками и список
         всех колонок-признаков (все группы FEATURE_GROUPS).
     """
     inputs = load_ranking_inputs()
@@ -340,7 +347,7 @@ def val_cases(group: str = "val") -> dict:
     """Спрятанные ответы проверочных пользователей (protocol.build_cases по данным протокола).
 
     :param group: "val" или "test".
-    :return: {user_id: (seen, targets)}.
+    :returns: {user_id: (seen, targets)}.
     """
     table, _ = store.load_interactions()
     return protocol.build_cases(table, group)
@@ -352,22 +359,23 @@ def baseline_metrics(data: pd.DataFrame, cases: dict, group: str = "val") -> pd.
     :param data: Результат prepare (или признаки test-кандидатов).
     :param cases: Результат val_cases для той же группы.
     :param group: "val" или "test".
-    :return: Метрики по каждому пользователю группы (как list_metrics).
+    :returns: Метрики по каждому пользователю группы (как list_metrics).
     """
     val = data[data["group"] == group].copy()
+
     # чем меньше место у iALS, тем выше балл
     val["baseline_score"] = -val["retrieval_rank"]
     return list_metrics(val, "baseline_score", cases)
 
 
 def score_split(model, data: pd.DataFrame, columns: list[str], group: str = "val") -> pd.DataFrame:
-    """Кандидаты одной группы с баллом модели – общий шаг для оценки ranking и re-ranking.
+    """Кандидаты одной группы с баллом модели - общий шаг для оценки ranking и re-ranking.
 
     :param model: Обученная модель (CatBoostRanker или SeedEnsemble): у неё есть predict.
     :param data: Результат prepare.
     :param columns: Колонки-признаки, на которых обучена модель.
     :param group: "train" или "val".
-    :return: Строки группы (копия) с колонкой score.
+    :returns: Строки группы (копия) с колонкой score.
     """
     rows = data[data["group"] == group].copy()
     features = anime.categorical_as_text(rows[columns])
@@ -382,10 +390,10 @@ def evaluate_on_val(model: CatBoostRanker, data: pd.DataFrame, columns: list[str
     :param model: Обученная модель.
     :param data: Результат prepare (или признаки test-кандидатов).
     :param columns: Колонки-признаки.
-    :param cases: Результат val_cases той же группы; None – прочитать данные протокола (это
+    :param cases: Результат val_cases той же группы; None - прочитать данные протокола (это
         несколько секунд, поэтому при многих вызовах подряд лучше передать готовые).
-    :param group: "val" (по умолчанию) или "test" – только для финальной проверки.
-    :return: ValEvaluation – метрики по каждому пользователю группы для iALS и модели.
+    :param group: "val" (по умолчанию) или "test" - только для финальной проверки.
+    :returns: ValEvaluation - метрики по каждому пользователю группы для iALS и модели.
     """
     # спрятанные ответы пользователей группы
     if cases is None:
@@ -393,6 +401,7 @@ def evaluate_on_val(model: CatBoostRanker, data: pd.DataFrame, columns: list[str
 
     # кандидаты группы и баллы модели для них
     val = score_split(model, data, columns, group)
+
     # как CatBoost переставил кандидатов первого val-пользователя (только для отладки)
     if logger.isEnabledFor(logging.DEBUG):
         first_id = val["user_id"].iloc[0]
@@ -418,10 +427,10 @@ def tune_ranker(data: pd.DataFrame, columns: list[str], n_trials: int = 20, time
     :param n_trials: Сколько наборов параметров попробовать.
     :param timeout: Ограничение по времени в секундах.
     :param valid_fold: Часть train, на которой сравниваются наборы параметров.
-    :param partial: True – разрешить неполный набор признаков (см. make_pool).
-    :return: Исследование Optuna; лучшие параметры – study.best_params.
+    :param partial: True - разрешить неполный набор признаков (см. make_pool).
+    :returns: Исследование Optuna; лучшие параметры - study.best_params.
     """
-    # обучение на частях train, кроме valid_fold; сравнение наборов – на valid_fold
+    # обучение на частях train, кроме valid_fold; сравнение наборов - на valid_fold
     train = data[data["group"] == "train"]
     fit_pool = make_pool(train[train["fold"] != valid_fold], columns, partial)
     valid_pool = make_pool(train[train["fold"] == valid_fold], columns, partial)
@@ -454,8 +463,8 @@ def tune_ranker(data: pd.DataFrame, columns: list[str], n_trials: int = 20, time
 def run(params: dict | None = None) -> RunResult:
     """Собирает признаки, обучает модель на всех train-пользователях и считает метрики на val.
 
-    :param params: Параметры CatBoost (например, study.best_params); None – по умолчанию.
-    :return: RunResult.
+    :param params: Параметры CatBoost (например, study.best_params); None - по умолчанию.
+    :returns: RunResult.
     """
     # признаки всех кандидатов
     data, columns = prepare()
@@ -482,8 +491,8 @@ def ablation(data: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
     и модель шага 2 (без признаков пары). Каждая оценивается на val.
 
     :param data: Результат prepare.
-    :param params: Параметры CatBoost; None – по умолчанию.
-    :return: DataFrame: строки – варианты, колонки ndcg@10 и парная разница с моделью на всех
+    :param params: Параметры CatBoost; None - по умолчанию.
+    :returns: DataFrame: строки - варианты, колонки ndcg@10 и парная разница с моделью на всех
         группах (diff, diff_low, diff_high), а также разница с порядком iALS.
     """
     train = data[data["group"] == "train"]
@@ -496,7 +505,7 @@ def ablation(data: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
         variants[f"без {name}"] = [g for g in all_groups if g != name]
     variants["шаг 2 (без признаков пары)"] = list(BASE_GROUPS)
 
-    # спрятанные ответы и опорная линия (порядок iALS) – один раз для всех вариантов
+    # спрятанные ответы и опорная линия (порядок iALS) - один раз для всех вариантов
     cases = val_cases()
     baseline_table = baseline_metrics(data, cases)
     baseline = baseline_table["ndcg@10"]
@@ -526,14 +535,16 @@ def report(evaluation: ValEvaluation) -> pd.DataFrame:
     """Средние, 95% интервалы и парная разница CatBoost с опорной линией.
 
     :param evaluation: Результат evaluate_on_val.
-    :return: DataFrame: строки – метрики, колонки – средние, интервалы и разница.
+    :returns: DataFrame: строки - метрики, колонки - средние, интервалы и разница.
     """
     rows = {}
     for metric in ("ndcg@10", "hit_rate@10", "recall@10"):
         baseline = evaluation.baseline[metric]
         catboost = evaluation.catboost[metric]
+
         # среднее и интервал опорной линии
         base = stats.summarize(baseline)
+
         # среднее и интервал CatBoost и его парная разница с опорной линией
         model = stats.compare(catboost, baseline)
         rows[metric] = {"baseline": base.mean, "baseline_low": base.low, "baseline_high": base.high,
@@ -555,6 +566,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

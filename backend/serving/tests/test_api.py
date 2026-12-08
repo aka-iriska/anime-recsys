@@ -26,10 +26,12 @@ def test_feed_is_personal_and_follows_rules(client):
     assert body["strategy"] == "personal"
     assert body["history_used"] == len(HISTORY)
     ids = [item["anime"]["anime_id"] for item in body["items"]]
+
     # длина по настройкам правил, без повторов и без уже просмотренного
     assert len(ids) == 10
     assert len(set(ids)) == len(ids)
     assert not set(ids) & set(HISTORY)
+
     # у каждой позиции есть причина
     assert all(item["reason"] for item in body["items"])
 
@@ -51,7 +53,7 @@ def test_empty_history_gives_popular_feed(client):
 
 
 def test_sequel_reason(client):
-    # досмотрен Code Geass (1575): продолжение R2 (2904) – с причиной «Продолжение …»
+    # досмотрен Code Geass (1575): продолжение R2 (2904) - с причиной «Продолжение …»
     body = client.post("/feed", json={"history": [1575], "k": 20}).json()
     by_id = {item["anime"]["anime_id"]: item for item in body["items"]}
     if 2904 in by_id:

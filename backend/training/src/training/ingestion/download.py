@@ -4,7 +4,6 @@ from huggingface_hub import snapshot_download
 
 from core import config, logs
 
-
 REPO_ID = "kdduha/shikimori-recsys"
 REVISION = "033630726d82cd9d99817a735dced800984c3aa8"
 FILES = ("anime.csv", "genres.csv", "users_rates.csv")
@@ -14,7 +13,7 @@ def download_dataset(output_dir: Path) -> dict[str, Path]:
     """Скачивает файлы датасета фиксированной ревизии.
 
     :param output_dir: Каталог для файлов (создаётся при необходимости).
-    :return: {имя файла: путь}; RuntimeError, если какой-то файл не скачался.
+    :returns: {имя файла: путь}; RuntimeError, если какой-то файл не скачался.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -36,7 +35,7 @@ def download_dataset(output_dir: Path) -> dict[str, Path]:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     downloaded = download_dataset(config.RAW)
 

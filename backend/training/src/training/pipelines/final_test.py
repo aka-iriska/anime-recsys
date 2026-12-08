@@ -27,8 +27,8 @@ STAGES = ["популярность", "iALS", "CatBoost", "CatBoost + re-ranking
 class StageResult:
     """Лента одной стадии на test: метрики по каждому пользователю и свойства выдачи.
 
-    :param per_user: ndcg@K, recall@K, hit_rate@K (и recall@100 у retrieval) с индексом user_id.
-    :param summary: Покрытие, повторы франшиз и продолжения без приквела (FeedSummary).
+    :cvar per_user: ndcg@K, recall@K, hit_rate@K (и recall@100 у retrieval) с индексом user_id.
+    :cvar summary: Покрытие, повторы франшиз и продолжения без приквела (FeedSummary).
     """
 
     per_user: pd.DataFrame
@@ -36,10 +36,10 @@ class StageResult:
 
 
 def top_k(rankings: dict[int, np.ndarray]) -> dict[int, np.ndarray]:
-    """Первые K аниме каждого списка – лента, которую увидел бы пользователь.
+    """Первые K аниме каждого списка - лента, которую увидел бы пользователь.
 
     :param rankings: {user_id: anime_id по убыванию полезности}.
-    :return: {user_id: первые K}.
+    :returns: {user_id: первые K}.
     """
     feeds = {}
     for user_id, ranked in rankings.items():
@@ -52,7 +52,7 @@ def retrieval_stage(ranker: protocol.Ranker, context: rerank_eval.RerankContext)
 
     :param ranker: Функция ranker(user_id, candidates).
     :param context: rerank_eval.load_context("test").
-    :return: StageResult; в per_user есть и recall@100 – метрика стадии retrieval.
+    :returns: StageResult; в per_user есть и recall@100 - метрика стадии retrieval.
     """
     rankings = protocol.rank_users(ranker, context.cases, context.catalog)
     ks = (K, RETRIEVAL.n_candidates)
@@ -69,9 +69,9 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
     по их input-истории.
 
     :param context: rerank_eval.load_context("test").
-    :return: (лента CatBoost, лента CatBoost + re-ranking с настройками RERANK).
+    :returns: (лента CatBoost, лента CatBoost + re-ranking с настройками RERANK).
     """
-    # модель – как на val: все train-кандидаты, все признаки
+    # модель - как на val: все train-кандидаты, все признаки
     data, columns = rk.prepare()
     train = data[data["group"] == "train"]
     train_pool = rk.make_pool(train, columns)
@@ -97,7 +97,7 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
 def evaluate_stages() -> dict[str, StageResult]:
     """Все стадии пайплайна на test-пользователях: популярность, iALS, CatBoost, re-ranking.
 
-    :return: {название стадии: StageResult} в порядке STAGES.
+    :returns: {название стадии: StageResult} в порядке STAGES.
     """
     context = rerank_eval.load_context(GROUP)
 
@@ -125,13 +125,14 @@ def stage_table(results: dict[str, StageResult], criterion: rerank_eval.Criterio
 
     :param results: Результат evaluate_stages.
     :param criterion: Пороги критерия итогового списка на тех же пользователях.
-    :return: DataFrame: строка – стадия.
+    :returns: DataFrame: строка - стадия.
     """
     rows = {}
     previous = None
     for name in STAGES:
         result = results[name]
         ndcg = result.per_user[f"ndcg@{K}"]
+
         # ndcg@10 с интервалом и парная разница с предыдущей стадией
         reference = ndcg if previous is None else previous
         compared = stats.compare(ndcg, reference)
@@ -146,13 +147,15 @@ def stage_table(results: dict[str, StageResult], criterion: rerank_eval.Criterio
             **result.summary.as_row(),
             "критерий": criterion.met(compared.value.mean, result.summary.coverage),
         }
-        # recall@100 есть только у моделей retrieval (у ranking – 100 кандидатов на входе)
+
+        # recall@100 есть только у моделей retrieval (у ranking - 100 кандидатов на входе)
         recall_column = f"recall@{RETRIEVAL.n_candidates}"
         if recall_column in result.per_user:
             row[recall_column] = result.per_user[recall_column].mean()
         rows[name] = row
         previous = ndcg
-    # строки – стадии; у каждой колонки свой тип (числа и признак критерия)
+
+    # строки - стадии; у каждой колонки свой тип (числа и признак критерия)
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
@@ -168,6 +171,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

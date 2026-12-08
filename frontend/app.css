@@ -1,6 +1,3 @@
-/* Оболочка приложения поверх системы tasteskill (assets/system.css): только то, чего в ките нет.
-   Все отступы – шкала --s-*, радиусы – --r-*, цвета – токены палитры; движение – assets/motion. */
-
 /* ссылка «к ленте» для клавиатуры: невидима, пока не в фокусе, и не сдвигает логотип */
 .skip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip:focus-visible { position: static; width: auto; height: auto; clip-path: none; }

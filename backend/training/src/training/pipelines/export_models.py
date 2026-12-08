@@ -9,8 +9,16 @@ import pandas as pd
 from core import config, logs
 from core.catalog import anime, franchise, history
 from core.settings import PROTOCOL, RANKING, RERANK, RETRIEVAL, as_manifest
-from serving.artifacts import (ALS_ARTIFACTS, RANKER_ARTIFACTS, RERANK_ARTIFACTS, AlsParams, RankerArtifacts,
-                               save_als, save_ranker, save_rerank)
+from serving.artifacts import (
+    ALS_ARTIFACTS,
+    RANKER_ARTIFACTS,
+    RERANK_ARTIFACTS,
+    AlsParams,
+    RankerArtifacts,
+    save_als,
+    save_ranker,
+    save_rerank,
+)
 from training.interactions import store
 from training.ranking import model as rk
 from training.retrieval import als
@@ -30,7 +38,7 @@ def production_matrix(table: pd.DataFrame, catalog: np.ndarray) -> tuple[np.ndar
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: Массив anime_id каталога.
-    :return: (matrix, item_ids): бинарная матрица completed формы (n_users, n_items) и
+    :returns: (matrix, item_ids): бинарная матрица completed формы (n_users, n_items) и
         отсортированные anime_id столбцов.
     """
     completed = table[table["status"] == "completed"]
@@ -46,7 +54,7 @@ def load_posters(item_ids: np.ndarray) -> pd.DataFrame:
     работает, просто без картинок.
 
     :param item_ids: anime_id каталога.
-    :return: DataFrame с колонками anime_id, poster_url (превью для ленты), poster_main_url
+    :returns: DataFrame с колонками anime_id, poster_url (превью для ленты), poster_main_url
         (крупнее, для карточки); пустой, если файла нет.
     """
     columns = ["anime_id", "poster_url", "poster_main_url"]
@@ -65,7 +73,7 @@ def genre_names(item_ids: np.ndarray) -> pd.Series:
     """Жанры каждого аниме каталога одной строкой для карточки: «Сёнен, Экшен, ...».
 
     :param item_ids: anime_id каталога.
-    :return: Series с индексом anime_id и строкой русских названий жанров.
+    :returns: Series с индексом anime_id и строкой русских названий жанров.
     """
     anime_genres = history.load_anime_genres()
     anime_genres = anime_genres[anime_genres["anime_id"].isin(item_ids)]
@@ -78,12 +86,13 @@ def anime_directory(item_ids: np.ndarray) -> pd.DataFrame:
     """Справочник аниме каталога для ленты, карточки и поиска.
 
     :param item_ids: anime_id каталога.
-    :return: DataFrame с колонками anime_id, name, russian, kind, aired_on, episodes, genres,
+    :returns: DataFrame с колонками anime_id, name, russian, kind, aired_on, episodes, genres,
         poster_url, poster_main_url; строки по возрастанию anime_id.
     """
     source = pd.read_csv(config.SOURCE / "anime.csv",
                          usecols=["anime_id", "name", "russian", "kind", "aired_on", "episodes"])
     directory = source[source["anime_id"].isin(item_ids)].sort_values("anime_id")
+
     # жанры одной строкой и ссылки на постеры
     genres = genre_names(item_ids)
     directory = directory.merge(genres, left_on="anime_id", right_index=True, how="left")
@@ -99,13 +108,15 @@ def export_als(table: pd.DataFrame, catalog: np.ndarray, manifest: dict) -> np.n
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: Массив anime_id каталога.
     :param manifest: Общая сводка сборки (дата, данные, seed).
-    :return: anime_id каталога по возрастанию – порядок строк векторов.
+    :returns: anime_id каталога по возрастанию - порядок строк векторов.
     """
     # 1. данные: все пользователи, только аниме каталога
     matrix, item_ids = production_matrix(table, catalog)
+
     # 2. обучение с параметрами, выбранными в E05
     confidence = als.build_confidence_matrix(matrix)
     model = als.fit_als(confidence, RETRIEVAL.factors)
+
     # 3. сохранение того, что нужно выдаче (без implicit и данных пользователей)
     params = AlsParams(alpha=RETRIEVAL.alpha, regularization=RETRIEVAL.regularization, factors=RETRIEVAL.factors)
     n_users, n_items = matrix.shape
@@ -119,8 +130,8 @@ def export_als(table: pd.DataFrame, catalog: np.ndarray, manifest: dict) -> np.n
 def export_ranker(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> None:
     """Обучает CatBoost так же, как при оценке на val и test, и сохраняет models/ranker_v0.
 
-    Модель учится на кандидатах train-пользователей из config.RANKING_DATA (out-of-fold iALS) –
-    это ровно та модель, которую мерили в E07–E09. Вместе с ней сохраняются порядок признаков
+    Модель учится на кандидатах train-пользователей из config.RANKING_DATA (out-of-fold iALS) -
+    это ровно та модель, которую мерили в E07-E09. Вместе с ней сохраняются порядок признаков
     и данные каталога, по которым выдача считает признаки пары для нового пользователя.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
@@ -138,7 +149,7 @@ def export_ranker(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     popularity = item_popularity(table[is_train_completed])
     popularity = popularity.reindex(item_ids, fill_value=0.0)
 
-    # 3. данные каталога для признаков пары: только аниме каталога (история и кандидаты – из него)
+    # 3. данные каталога для признаков пары: только аниме каталога (история и кандидаты - из него)
     raw_anime = anime.load_anime()
     item_features = anime.anime_features(raw_anime)
     item_features = item_features[item_features.index.isin(item_ids)]
@@ -167,7 +178,8 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     prequels = franchise.load_prequels(catalog_ids)
     franchise_of = franchise.load_franchise_names()
     franchise_of = franchise_of[franchise_of.index.isin(item_ids)]
-    # популярность для штрафа – по всем пользователям (штраф стандартизуется, масштаб не важен)
+
+    # популярность для штрафа - по всем пользователям (штраф стандартизуется, масштаб не важен)
     completed = table[table["status"] == "completed"]
     popularity = item_popularity(completed)
     popularity = popularity.reindex(item_ids, fill_value=0.0)
@@ -179,6 +191,7 @@ def main() -> None:
     """Собирает все артефакты выдачи: models/als_v0, models/ranker_v0 и models/rerank_v0."""
     table, catalog = store.load_interactions()
     built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
     # общая сводка: когда и из каких данных собрано
     manifest = {"built_at_utc": built_at, "interactions": config.INTERACTIONS.name,
                 "source": config.SOURCE.name, "seed": PROTOCOL.seed}
@@ -189,6 +202,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    # подробные логи по шагам; уровень – переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы – DEBUG)
+    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
     logs.enable()
     main()

@@ -9,15 +9,15 @@ import pandas as pd
 class AnimeCard:
     """Сведения об аниме для ленты, карточки и поиска.
 
-    :param anime_id: Идентификатор аниме на Shikimori.
-    :param name: Название латиницей.
-    :param russian: Русское название, если есть.
-    :param kind: Тип: tv, movie, ova, ...
-    :param year: Год начала показа, если известен.
-    :param episodes: Число серий, если известно.
-    :param genres: Жанры через запятую.
-    :param poster_url: Маленький постер (для ленты), если есть.
-    :param poster_main_url: Крупный постер (для карточки), если есть.
+    :cvar anime_id: Идентификатор аниме на Shikimori.
+    :cvar name: Название латиницей.
+    :cvar russian: Русское название, если есть.
+    :cvar kind: Тип: tv, movie, ova, ...
+    :cvar year: Год начала показа, если известен.
+    :cvar episodes: Число серий, если известно.
+    :cvar genres: Жанры через запятую.
+    :cvar poster_url: Маленький постер (для ленты), если есть.
+    :cvar poster_main_url: Крупный постер (для карточки), если есть.
     """
 
     anime_id: int
@@ -37,10 +37,10 @@ class AnimeCard:
 
 
 def text_or_none(value) -> str | None:
-    """Значение ячейки как строка; пропуск (NaN) – None.
+    """Значение ячейки как строка; пропуск (NaN) - None.
 
     :param value: Значение из DataFrame.
-    :return: Строка или None.
+    :returns: Строка или None.
     """
     if pd.isna(value):
         return None
@@ -48,10 +48,10 @@ def text_or_none(value) -> str | None:
 
 
 def int_or_none(value) -> int | None:
-    """Значение ячейки как целое; пропуск и 0 («нет данных» в источнике) – None.
+    """Значение ячейки как целое; пропуск и 0 («нет данных» в источнике) - None.
 
     :param value: Значение из DataFrame.
-    :return: Целое или None.
+    :returns: Целое или None.
     """
     if pd.isna(value) or int(value) == 0:
         return None
@@ -61,8 +61,8 @@ def int_or_none(value) -> int | None:
 class AnimeDirectory:
     """Справочник аниме каталога: карточка по id и поиск по названию.
 
-    Поиск – подстрока в латинском или русском названии без учёта регистра; первыми идут
-    названия, которые начинаются с запроса, затем – более популярные.
+    Поиск - подстрока в латинском или русском названии без учёта регистра; первыми идут
+    названия, которые начинаются с запроса, затем - более популярные.
     """
 
     def __init__(self, anime: pd.DataFrame, popularity: pd.Series):
@@ -76,6 +76,7 @@ class AnimeDirectory:
         for row in anime.itertuples(index=False):
             card = self.make_card(row)
             self.cards[card.anime_id] = card
+
         # строки поиска: оба названия в нижнем регистре
         self.ids = anime["anime_id"].to_numpy()
         self.names = anime["name"].fillna("").str.lower().reset_index(drop=True)
@@ -87,7 +88,7 @@ class AnimeDirectory:
         """Карточка из строки справочника.
 
         :param row: Строка anime.itertuples() с полями справочника.
-        :return: AnimeCard.
+        :returns: AnimeCard.
         """
         aired_on = text_or_none(getattr(row, "aired_on", None))
         year = int(aired_on[:4]) if aired_on and aired_on[:4].isdigit() else None
@@ -107,7 +108,7 @@ class AnimeDirectory:
         """Карточка аниме каталога.
 
         :param anime_id: Идентификатор аниме.
-        :return: AnimeCard или None, если аниме нет в каталоге.
+        :returns: AnimeCard или None, если аниме нет в каталоге.
         """
         return self.cards.get(int(anime_id))
 
@@ -116,16 +117,18 @@ class AnimeDirectory:
 
         :param query: Часть названия (латиницей или по-русски).
         :param limit: Сколько результатов вернуть.
-        :return: Карточки: сначала названия, начинающиеся с запроса, затем по популярности.
+        :returns: Карточки: сначала названия, начинающиеся с запроса, затем по популярности.
         """
         text = query.strip().lower()
         if not text:
             return []
+
         # запрос где-то в названии и запрос в начале названия
         contains = self.names.str.contains(text, regex=False) | self.russian.str.contains(text, regex=False)
         starts = self.names.str.startswith(text) | self.russian.str.startswith(text)
         found = contains.to_numpy().nonzero()[0]
-        # порядок: сначала совпадения с начала, внутри – по убыванию популярности
+
+        # порядок: сначала совпадения с начала, внутри - по убыванию популярности
         order = pd.DataFrame({"starts": starts.to_numpy()[found], "popularity": self.popularity[found]})
         order = order.sort_values(["starts", "popularity"], ascending=False, kind="stable")
         positions = order.index.to_numpy()[:limit]
