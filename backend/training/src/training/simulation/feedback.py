@@ -12,8 +12,8 @@ from serving.artifacts import ALS_ARTIFACTS, RANKER_ARTIFACTS, RERANK_ARTIFACTS,
 from serving.recommender import Recommender
 from training.evaluation import protocol, stats
 from training.interactions import store
+from training.interactions.matrix import build_train_matrix
 from training.retrieval import als
-from training.retrieval import item_knn as knn
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ def simulation_recommender(table: pd.DataFrame, catalog: np.ndarray) -> tuple[Re
     :returns: (Recommender, число train-зрителей каждого аниме каталога).
     """
     # iALS по train-пользователям
-    matrix, _, item_ids = knn.build_train_matrix(table, catalog)
+    matrix, _, item_ids = build_train_matrix(table, catalog)
     confidence = als.build_confidence_matrix(matrix)
     model = als.fit_als(confidence, RETRIEVAL.factors)
 

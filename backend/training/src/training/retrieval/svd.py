@@ -4,13 +4,14 @@ import logging
 
 import numpy as np
 import pandas as pd
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix, diags
 from scipy.sparse.linalg import svds
 
 from core import logs
 from core.validation import require
 from training.evaluation import protocol
 from training.interactions import store
+from training.interactions.matrix import build_histories, build_train_matrix
 from training.retrieval import item_knn as knn
 from training.retrieval import popularity
 
@@ -21,36 +22,14 @@ logger = logging.getLogger(__name__)
 K_VALUES = (16, 32, 64, 128)  # размерности эмбеддингов, которые сравниваем на val
 WEIGHT_FORM = 1  # форма веса пользователя из item_knn.user_weights (1 = 1/sqrt(n), лучшая по recall@100 в E02)
 RETRIEVAL_METRICS = protocol.RETRIEVAL_METRICS  # главные метрики стадии retrieval
-K_NORMALISED = 64  # размерность для экспериментов с нормировкой столбцов
-BETAS = (0.25, 0.5)  # сила нормировки на популярность аниме (E04b): 0 - нет, 0,5 - как косинус
 
 
-def column_scale(matrix: np.ndarray, weights: np.ndarray, beta: float) -> np.ndarray:
-    """Множитель для столбцов (аниме): 1 / (взвешенная аудитория аниме) ** beta.
-
-    Нормировка на популярность, как в косинусном сходстве item-item: хиты с большой
-    аудиторией ослабляются. beta = 0 даёт множитель 1 (нормировки нет), beta = 0,5 - как
-    в косинусе, промежуточные значения ослабляют хиты мягче.
-
-    :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix.
-    :param weights: Вес вклада каждого пользователя, форма (n_users,).
-    :param beta: Сила нормировки, не меньше 0.
-    :returns: Вектор формы (n_items,) типа float32.
-    """
-    audience = (matrix * weights[:, None]).sum(axis=0)  # такая же аудитория, как в item_similarity
-    return (np.maximum(audience, 1e-12) ** (-beta)).astype(np.float32)
-
-
-def fit_item_factors(
-    matrix: np.ndarray, weights: np.ndarray, k: int, scale: np.ndarray | None = None
-) -> np.ndarray:
+def fit_item_factors(matrix: csr_matrix, weights: np.ndarray, k: int) -> np.ndarray:
     """Векторы аниме - первые k правых сингулярных векторов взвешенной матрицы.
 
-    :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix, значения 0/1.
+    :param matrix: Матрица (n_users, n_items) из matrix.build_train_matrix, значения 0/1.
     :param weights: Вес вклада каждого пользователя, форма (n_users,), из knn.user_weights.
     :param k: Размерность эмбеддинга, строго меньше min(n_users, n_items).
-    :param scale: Множитель для столбцов из column_scale (нормировка на популярность);
-        None - без нормировки.
     :returns: Матрица факторов формы (n_items, k) типа float32: строка - вектор одного
         аниме; столбцы ортонормированы (Vᵀ·V ≈ единичная матрица).
     """
@@ -62,9 +41,7 @@ def fit_item_factors(
     # умножаем строки на корень из веса: в произведении Xᵀ·X он встречается дважды, и
     # вклад пользователя в сходство аниме получается равным его весу, как в item-item
     row_scale = np.sqrt(weights)
-    weighted = matrix * row_scale[:, None]
-    if scale is not None:
-        weighted = weighted * scale[None, :]  # каждый столбец (аниме) умножаем на его множитель
+    weighted = diags(row_scale) @ matrix
 
     # X  ≈  U · Σ · Vᵀ
     # U (n_users, k) как каждый пользователь «вписывается» в каждый фактор
@@ -120,38 +97,26 @@ def make_svd_ranker(
     item_factors: np.ndarray,
     item_ids: np.ndarray,
     histories: dict[int, np.ndarray],
-    scale: np.ndarray | None = None,
-    undo_scale: bool = False,
 ) -> protocol.Ranker:
     """Ранжер по эмбеддингам: балл кандидата - скалярное произведение с вектором пользователя.
 
     Пользователь без истории получает нулевые баллы, порядок для него задаётся только
     по anime_id.
 
-    Если факторы построены с нормировкой столбцов (scale), историю пользователя нужно
-    масштабировать так же, как столбцы при обучении. По умолчанию кандидаты ранжируются
-    по баллам в нормированном пространстве (хиты ослаблены); undo_scale=True возвращает
-    баллы в исходные единицы (делит на scale), и тогда ослабление хитов частично снимается.
-
     :param item_factors: Матрица (n_items, k) из fit_item_factors.
     :param item_ids: Отсортированный массив anime_id (порядок строк item_factors).
-    :param histories: Результат knn.build_histories.
-    :param scale: Множитель столбцов из column_scale, тот же, что при обучении; None - без нормировки.
-    :param undo_scale: Делить ли баллы на scale (имеет смысл только вместе с scale).
+    :param histories: Результат matrix.build_histories.
     :returns: Функция ranker(user_id, candidates).
     """
     empty = np.array([], dtype=int)
 
-    # вектор пользователя = сумма векторов просмотренных аниме, каждое умножено на scale
-    history_factors = item_factors if scale is None else item_factors * scale[:, None]
-
     def score_user(user_id: int) -> np.ndarray:
+        # вектор пользователя - сумма векторов аниме из его истории
         history = histories.get(user_id, empty)
-        user_vector = fold_in(history_factors, history)  # (k,)
-        scores = item_factors @ user_vector  # (n_items,): баллы всех аниме каталога
-        if scale is not None and undo_scale:
-            scores = scores / scale
-        return scores
+        user_vector = fold_in(item_factors, history)  # (k,)
+
+        # баллы всех аниме каталога, (n_items,)
+        return item_factors @ user_vector
 
     return protocol.make_score_ranker(score_user, item_ids)
 
@@ -164,9 +129,9 @@ def main(group: str = "val") -> None:
     table, catalog = store.load_interactions()
     cases = protocol.build_cases(table, group)
 
-    matrix, train_users, item_ids = knn.build_train_matrix(table, catalog)
+    matrix, train_users, item_ids = build_train_matrix(table, catalog)
     weights = knn.user_weights(matrix, form=WEIGHT_FORM)
-    histories = knn.build_histories(table, group, item_ids)
+    histories = build_histories(table, group, item_ids)
 
     similarity = knn.item_similarity(matrix, weights)
     popularity_scores = popularity.popularity_scores(table)
@@ -178,16 +143,6 @@ def main(group: str = "val") -> None:
         factors = fit_item_factors(matrix, weights, k)
         check_item_factors(factors, k, len(item_ids))
         rankers[f"svd_k{k}"] = make_svd_ranker(factors, item_ids, histories)
-
-    # E04b: нормировка столбцов на популярность аниме при k = K_NORMALISED
-    for beta in BETAS:
-        scale = column_scale(matrix, weights, beta)
-        factors = fit_item_factors(matrix, weights, K_NORMALISED, scale=scale)
-        check_item_factors(factors, K_NORMALISED, len(item_ids))
-        rankers[f"svd_k{K_NORMALISED}_b{beta}"] = make_svd_ranker(factors, item_ids, histories, scale=scale)
-        rankers[f"svd_k{K_NORMALISED}_b{beta}_undo"] = make_svd_ranker(
-            factors, item_ids, histories, scale=scale, undo_scale=True
-        )
 
     # одна и та же оценка для всех моделей на одних и тех же пользователях
     metrics_by_model = {}

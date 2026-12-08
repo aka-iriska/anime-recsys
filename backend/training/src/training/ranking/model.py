@@ -279,7 +279,7 @@ def load_ranking_inputs() -> RankingInputs:
     table, catalog = store.load_interactions()
     candidates = pd.read_csv(rd.OUTPUT / "candidates.csv")
 
-    # train-пользователи в порядке строк матрицы (как в knn.build_train_matrix)
+    # train-пользователи в порядке строк матрицы (как в build_train_matrix)
     is_train_positive = (table["split"] == "train") & table["is_positive"]
     train_user_ids = table.loc[is_train_positive, "user_id"].unique()
     matrix_users = np.sort(train_user_ids)

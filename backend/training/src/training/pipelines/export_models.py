@@ -20,9 +20,9 @@ from serving.artifacts import (
     save_rerank,
 )
 from training.interactions import store
+from training.interactions.matrix import build_matrix
 from training.ranking import model as rk
 from training.retrieval import als
-from training.retrieval import item_knn as knn
 from training.retrieval.popularity import item_popularity
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
@@ -43,7 +43,7 @@ def production_matrix(table: pd.DataFrame, catalog: np.ndarray) -> tuple[np.ndar
     """
     positives = table[table["is_positive"]]
     item_ids = np.sort(catalog)
-    matrix, _ = knn.build_matrix(positives, item_ids)
+    matrix, _ = build_matrix(positives, item_ids)
     return matrix, item_ids
 
 

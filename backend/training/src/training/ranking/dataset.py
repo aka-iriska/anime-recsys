@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 from implicit.cpu.als import AlternatingLeastSquares
+from scipy.sparse import csr_matrix
 
 from core import config, logs
 from core.catalog import franchise
@@ -15,8 +16,8 @@ from core.settings import PROTOCOL, RANKING, RETRIEVAL, as_manifest
 from core.validation import require
 from training.evaluation import protocol
 from training.interactions import split, store
+from training.interactions.matrix import build_histories, build_train_matrix
 from training.retrieval import als
-from training.retrieval import item_knn as knn
 
 OUTPUT = config.RANKING_DATA
 
@@ -48,11 +49,15 @@ def eligible_train_users(table: pd.DataFrame, train_users: np.ndarray) -> tuple[
     """Строки train-пользователей, их номера строк в матрице и те, кому хватает позитивов.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param train_users: user_id в порядке строк матрицы из knn.build_train_matrix.
-    :returns: ({user_id: строки}, {user_id: строка матрицы}, user_id с >= RANKING.min_completed_per_user позитивов).
+    :param train_users: user_id в порядке строк матрицы из build_train_matrix.
+    :returns: ({user_id: строки}, {user_id: строка матрицы}, user_id с >= RANKING.min_completed_per_user
+        позитивов; только пользователи PROTOCOL.feed_source).
     """
     # все строки train-пользователей (любой статус), в фиксированном порядке для воспроизводимости
     train = table[table["split"] == "train"]
+
+    # примеры для CatBoost дают только пользователи сайта ленты (MAL участвует лишь в iALS)
+    train = store.feed_rows(train)
     train = train.sort_values(["user_id", "anime_id"])
     by_user = {}
     for user_id, rows in train.groupby("user_id"):
@@ -150,7 +155,7 @@ def split_train_users(table: pd.DataFrame, item_ids: np.ndarray, train_users: np
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param item_ids: Отсортированные anime_id каталога (порядок столбцов матрицы).
-    :param train_users: user_id в порядке строк матрицы из knn.build_train_matrix.
+    :param train_users: user_id в порядке строк матрицы из build_train_matrix.
     :returns: {user_id: UserSplit} с номерами столбцов матрицы, частью и строкой в матрице.
     """
     rng = np.random.default_rng(PROTOCOL.seed)
@@ -195,7 +200,7 @@ def input_histories(table: pd.DataFrame, item_ids: np.ndarray, users: dict[int, 
         frames.append(frame)
 
     # val/test: позитивы из их input
-    histories = knn.build_histories(table, group, item_ids)
+    histories = build_histories(table, group, item_ids)
     for user_id, columns in histories.items():
         anime_ids = item_ids[columns]
         frame = pd.DataFrame({"user_id": user_id, "anime_id": anime_ids})
@@ -265,13 +270,13 @@ def candidate_rows(group: str, fold: int, user_id: int, top: np.ndarray, scores:
     })
 
 
-def fit_without(matrix: np.ndarray, rows_out: np.ndarray) -> AlternatingLeastSquares:
+def fit_without(matrix: csr_matrix, rows_out: np.ndarray) -> AlternatingLeastSquares:
     """iALS, обученный на всех строках матрицы, кроме rows_out.
 
     Для train-части это пользователи части (для них модель должна быть «новой», как для
     val-пользователей); для val - пустой список: val-пользователей в матрице и так нет.
 
-    :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix.
+    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
     :param rows_out: Номера строк, которые модель не должна видеть.
     :returns: Обученная модель (als.fit_als с RETRIEVAL.factors).
     """
@@ -303,13 +308,13 @@ def candidates_for(model, users: list[UserSplit], group: str, item_ids: np.ndarr
     return pd.concat(frames, ignore_index=True)
 
 
-def build_train_candidates(matrix: np.ndarray, item_ids: np.ndarray, users: dict[int, UserSplit]) -> pd.DataFrame:
+def build_train_candidates(matrix: csr_matrix, item_ids: np.ndarray, users: dict[int, UserSplit]) -> pd.DataFrame:
     """Кандидаты для train-пользователей: iALS для каждой части обучен без неё.
 
     Обучая iALS без части, мы делаем её пользователей новыми для модели, как val-пользователи для итоговой модели.
     Стоимость: RANKING.n_folds обучений iALS (около секунды каждое) и один fold-in на пользователя.
 
-    :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix.
+    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
     :param item_ids: Отсортированные anime_id каталога.
     :param users: Результат split_train_users.
     :returns: DataFrame кандидатов всех train-пользователей (см. candidate_rows).
@@ -330,14 +335,14 @@ def build_train_candidates(matrix: np.ndarray, item_ids: np.ndarray, users: dict
 
 
 def build_eval_candidates(table: pd.DataFrame,
-                          matrix: np.ndarray,
+                          matrix: csr_matrix,
                           item_ids: np.ndarray,
                           group: str = "val"
                           ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Кандидаты для val (или test): iALS обучен на всех train-пользователях.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix.
+    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
     :param item_ids: Отсортированные anime_id каталога.
     :param group: "val" или "test".
     :returns: (кандидаты, число спрятанных ответов на пользователя).
@@ -348,7 +353,7 @@ def build_eval_candidates(table: pd.DataFrame,
 
     # для каждого пользователя: что он уже знает (seen), что спрятано (targets) и его позитивы из input
     cases = protocol.build_cases(table, group)
-    histories = knn.build_histories(table, group, item_ids)
+    histories = build_histories(table, group, item_ids)
     empty = np.array([], dtype=int)
     users = []
     for user_id, (seen, targets) in cases.items():
@@ -379,7 +384,7 @@ def build() -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     # данные протокола и матрица train-пользователей
     table, catalog = store.load_interactions()
-    matrix, train_users, item_ids = knn.build_train_matrix(table, catalog)
+    matrix, train_users, item_ids = build_train_matrix(table, catalog)
 
     # train: делим на части, прячем часть просмотров, кандидаты от iALS без своей части
     users = split_train_users(table, item_ids, train_users)

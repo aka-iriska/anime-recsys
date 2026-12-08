@@ -5,12 +5,13 @@ import logging
 import numpy as np
 import pandas as pd
 from implicit.cpu.als import AlternatingLeastSquares
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix, diags
 
 from core import config, logs
 from core.settings import RETRIEVAL
 from training.evaluation import protocol
 from training.interactions import store
+from training.interactions.matrix import build_histories, build_train_matrix
 from training.retrieval import item_knn as knn
 from training.retrieval import popularity
 from training.retrieval import svd as emb
@@ -38,25 +39,25 @@ def user_confidence(n_completed: np.ndarray | int) -> np.ndarray | float:
     return np.ones_like(n_completed)
 
 
-def build_confidence_matrix(matrix: np.ndarray) -> csr_matrix:
+def build_confidence_matrix(matrix: csr_matrix) -> csr_matrix:
     """Матрица уверенностей для обучения ALS: просмотр умножен на уверенность пользователя.
 
-    :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix, значения 0/1.
+    :param matrix: Матрица (n_users, n_items) из build_train_matrix, значения 0/1.
     :returns: Разреженная матрица (n_users, n_items) типа float32: в клетке просмотра
         значение user_confidence(число completed пользователя), в остальных нули.
     """
     # сколько аниме досмотрел каждый пользователь (сумма его строки)
-    n_completed = matrix.sum(axis=1)
+    n_completed = np.asarray(matrix.sum(axis=1)).ravel()
 
     # уверенность каждого пользователя (сейчас у всех 1)
     per_user = user_confidence(n_completed)
     confidence = np.asarray(per_user, dtype=np.float32)
 
     # каждая строка умножается на уверенность своего пользователя
-    weighted = matrix * confidence[:, None]
+    weighted = diags(confidence) @ matrix
 
     # храним только ненулевые клетки: матрица заполнена на ~3%
-    confidence_matrix = csr_matrix(weighted)
+    confidence_matrix = csr_matrix(weighted, dtype=np.float32)
     logs.matrix(logger, "матрица уверенностей для iALS", confidence_matrix)
     return confidence_matrix
 
@@ -136,7 +137,7 @@ def make_als_ranker(
 
     :param model: Результат fit_als.
     :param item_ids: Отсортированный массив anime_id (порядок строк model.item_factors).
-    :param histories: Результат knn.build_histories.
+    :param histories: Результат build_histories.
     :returns: Функция ranker(user_id, candidates).
     """
     empty = np.array([], dtype=int)
@@ -162,9 +163,9 @@ def main(group: str = "val") -> None:
     cases = protocol.build_cases(table, group)
 
     # матрица train-пользователей, веса пользователей и истории val-пользователей
-    matrix, train_users, item_ids = knn.build_train_matrix(table, catalog)
+    matrix, train_users, item_ids = build_train_matrix(table, catalog)
     weights = knn.user_weights(matrix, form=emb.WEIGHT_FORM)
-    histories = knn.build_histories(table, group, item_ids)
+    histories = build_histories(table, group, item_ids)
 
     # модели для сравнения: популярность, item-item, PureSVD
     scores = popularity.popularity_scores(table)

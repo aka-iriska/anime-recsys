@@ -14,9 +14,7 @@ E01-E10 - на одном протоколе: `data/processed/interactions_v2` (
 | --- | --- | --- | --- | --- |
 | E01 | retrieval | baseline'ы: random, popularity | `recall@100` 0,018 / 0,327 | `notebooks/02_baselines.ipynb` |
 | E02 | retrieval | item-item по совместному просмотру, вес `1/n` (`1/sqrt(n)`) | `recall@100` 0,413 (0,417) | `notebooks/03_item_knn.ipynb` |
-| E02c | retrieval | поправка на популярность в item-item | не лучше 0,416; критерий итогового списка не выполняется ни при одном `alpha` | `notebooks/03_item_knn.ipynb` |
 | E04 | retrieval | PureSVD, `k=64`, вес `1/sqrt(n)` | `recall@100` 0,555 [0,522; 0,585] | `notebooks/04_retrieval_comparison.ipynb` |
-| E04b | retrieval | PureSVD с нормировкой столбцов, `beta=0,25` | `recall@100` 0,551, не лучше E04 | `notebooks/04_retrieval_comparison.ipynb` |
 | E05 | retrieval | iALS (`implicit`), бинарная уверенность, `alpha=5`, `factors=128` | `recall@100` 0,582 [0,547; 0,615], +0,027 [0,006; 0,048] к PureSVD | `notebooks/04_retrieval_comparison.ipynb` |
 | E06 | ranking | CatBoost (`YetiRank`) на 100 кандидатах iALS: признаки iALS, популярность, признаки аниме | `ndcg@10` 0,508 против 0,484 у порядка iALS (+0,024 [0,011; 0,038]) | `notebooks/05_ranking.ipynb` |
 | E07 | ranking | E06 + признаки пары по input-истории: франшиза, жанры, профиль, избранное; сравнение групп, Optuna, ансамбль из 5 seed | `ndcg@10` 0,590 (+0,106 [0,082; 0,129] к iALS); прирост почти весь от франшизы, Optuna и ансамбль не помогают | `notebooks/05_ranking.ipynb` |

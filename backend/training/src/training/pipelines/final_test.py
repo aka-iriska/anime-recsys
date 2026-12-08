@@ -9,11 +9,11 @@ import pandas as pd
 from core import logs
 from core.settings import RERANK, RETRIEVAL
 from training.evaluation import protocol, stats
+from training.interactions.matrix import build_histories, build_train_matrix
 from training.ranking import dataset as rd
 from training.ranking import model as rk
 from training.reranking import evaluate as rerank_eval
 from training.retrieval import als, popularity
-from training.retrieval import item_knn as knn
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
 
     # кандидаты iALS для test-пользователей и их признаки
     inputs = rk.load_ranking_inputs()
-    matrix, _, item_ids = knn.build_train_matrix(inputs.table, context.catalog)
+    matrix, _, item_ids = build_train_matrix(inputs.table, context.catalog)
     candidates, _ = rd.build_eval_candidates(inputs.table, matrix, item_ids, GROUP)
     features = rk.assemble_features(candidates, inputs.table, item_ids, inputs.users, GROUP)
     scored = rk.score_split(model, features, columns, GROUP)
@@ -104,8 +104,8 @@ def evaluate_stages() -> dict[str, StageResult]:
     # retrieval: популярность и iALS по train-пользователям
     scores = popularity.popularity_scores(context.table)
     popularity_ranker = popularity.make_popularity_ranker(scores)
-    matrix, _, item_ids = knn.build_train_matrix(context.table, context.catalog)
-    histories = knn.build_histories(context.table, GROUP, item_ids)
+    matrix, _, item_ids = build_train_matrix(context.table, context.catalog)
+    histories = build_histories(context.table, GROUP, item_ids)
     confidence = als.build_confidence_matrix(matrix)
     als_model = als.fit_als(confidence, RETRIEVAL.factors)
     als_ranker = als.make_als_ranker(als_model, item_ids, histories)
