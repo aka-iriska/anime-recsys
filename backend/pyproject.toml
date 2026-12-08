@@ -33,3 +33,26 @@ extend-exclude = ["notebooks"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["core", "serving", "training"]
+
+[tool.pylint.main]
+py-version = "3.12"
+ignore-paths = ["notebooks"]
+
+[tool.pylint.format]
+max-line-length = 200
+
+[tool.pylint."messages control"]
+# модульные докстринги запрещены правилами проекта (AGENTS.md: файл начинается с импортов);
+# dataclass и pydantic-модели без методов - нормальная форма данных, а не «слишком мало методов»;
+# много локальных переменных - требование стиля (именованный шаг вместо вложенного вызова)
+disable = ["missing-module-docstring", "too-few-public-methods", "too-many-locals"]
+
+[tool.pylint.design]
+# функции ML-пайплайна принимают данные, артефакты и настройки явно, без глобального состояния
+max-args = 8
+max-positional-arguments = 8
+max-attributes = 15
+
+[tool.pylint.similarities]
+# AnimeOut (ответ API) намеренно повторяет поля AnimeCard
+min-similarity-lines = 10
