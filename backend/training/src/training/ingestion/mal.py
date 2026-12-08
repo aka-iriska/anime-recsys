@@ -21,6 +21,7 @@ SEP = "\t"  # файлы архива разделены табуляцией, �
 
 USER_COLUMNS = ["user_id", "num_completed", "num_dropped", "mean_score"]  # без user_url
 RATE_COLUMNS = ["user_id", "anime_id", "score", "status", "progress", "favorite", "last_interaction_date"]
+STATUS_TO_SHIKIMORI = {"plan_to_watch": "planned"}  # остальные статусы называются так же
 ANIME_COLUMNS = ["anime_id", "title", "type", "source_type", "num_episodes", "status", "start_date", "end_date",
                  "studios", "genres", "score", "members_count"]
 
@@ -228,6 +229,23 @@ def build(archive_path: Path) -> dict:
     stats = summary(users, rates, anime)
     write_outputs(users, rates, anime, archive_path, parts, stats)
     return stats
+
+
+def shared_schema(rates: pd.DataFrame, user_offset: int) -> pd.DataFrame:
+    """Записи MAL в схеме таблиц Shikimori: user_id, anime_id, score, status, episodes.
+
+    :param rates: user_anime_rates.csv из OUTPUT.
+    :param user_offset: Сдвиг user_id, чтобы не пересечься с id Shikimori.
+    :returns: Новый DataFrame; статусы переименованы по STATUS_TO_SHIKIMORI.
+    """
+    status = rates["status"].replace(STATUS_TO_SHIKIMORI)
+    return pd.DataFrame({
+        "user_id": rates["user_id"] + user_offset,
+        "anime_id": rates["anime_id"],
+        "score": rates["score"].fillna(0).astype(int),
+        "status": status,
+        "episodes": rates["progress"],
+    })
 
 
 def main() -> None:

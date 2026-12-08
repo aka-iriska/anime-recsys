@@ -144,9 +144,10 @@ def export_ranker(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     train_pool = rk.make_pool(train, columns)
     model = rk.train_ranker(train_pool)
 
-    # 2. признак популярности в том же масштабе, что при обучении: по train-пользователям
+    # 2. признак популярности в том же масштабе, что при обучении: по train-пользователям сайта ленты
     is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
-    popularity = item_popularity(table[is_train_completed])
+    train_completed = store.feed_rows(table[is_train_completed])
+    popularity = item_popularity(train_completed)
     popularity = popularity.reindex(item_ids, fill_value=0.0)
 
     # 3. данные каталога для признаков пары: только аниме каталога (история и кандидаты - из него)
@@ -179,8 +180,8 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     franchise_of = franchise.load_franchise_names()
     franchise_of = franchise_of[franchise_of.index.isin(item_ids)]
 
-    # популярность для штрафа - по всем пользователям (штраф стандартизуется, масштаб не важен)
-    completed = table[table["status"] == "completed"]
+    # популярность для штрафа - по всем пользователям сайта ленты (штраф стандартизуется, масштаб не важен)
+    completed = store.feed_rows(table[table["status"] == "completed"])
     popularity = item_popularity(completed)
     popularity = popularity.reindex(item_ids, fill_value=0.0)
     save_rerank(RERANK_ARTIFACTS, prequels, franchise_of, popularity, RERANK, manifest)

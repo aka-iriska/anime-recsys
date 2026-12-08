@@ -29,16 +29,16 @@ def item_popularity(completed: pd.DataFrame) -> pd.Series:
 
 
 def popularity_scores(table: pd.DataFrame) -> pd.Series:
-    """Популярность аниме по train-пользователям.
+    """Популярность аниме по train-пользователям сайта ленты.
 
     Считается только по строкам split == 'train' со статусом completed: val/test
-    сюда попасть не должны (утечка).
+    сюда попасть не должны (утечка). Пользователи другого сайта не учитываются (store.feed_rows).
 
     :param table: Таблица взаимодействий (user_id, anime_id, status, split, ...).
     :returns: Результат item_popularity по train-строкам; аниме без train-зрителей не входят.
     """
     mask = (table["split"] == "train") & (table["status"] == "completed")
-    train_completed = table[mask]
+    train_completed = store.feed_rows(table[mask])
     return item_popularity(train_completed)
 
 

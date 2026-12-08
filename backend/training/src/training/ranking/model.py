@@ -73,15 +73,15 @@ def popularity_by_fold(table: pd.DataFrame, users: dict[int, rd.UserSplit]) -> p
 
     Для train-пользователей части f популярность считается по всем train-пользователям, кроме
     части f (их спрятанные просмотры иначе попали бы в признак). Для val (fold = -1) - по всем
-    train-пользователям.
+    train-пользователям. Только пользователи сайта ленты (store.feed_rows).
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param users: Результат rd.split_train_users (у кого какая часть).
     :returns: DataFrame с колонками fold, anime_id, popularity.
     """
-    # все досмотренные train-пользователями аниме
+    # все досмотренные train-пользователями сайта ленты аниме (без MAL, как в выдаче)
     is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
-    completed = table[is_train_completed]
+    completed = store.feed_rows(table[is_train_completed])
 
     # часть каждого просмотра: часть его пользователя, -1 - пользователь не попал в части
     fold_of_user = {user_id: user.fold for user_id, user in users.items()}

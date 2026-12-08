@@ -11,6 +11,7 @@ from core.catalog import franchise
 from core.catalog.rules import build_catalog, restrict_to_catalog
 from core.settings import PROTOCOL, as_manifest
 from core.validation import require
+from training.ingestion import mal
 from training.interactions.labels import add_above_mean, mark_positives
 from training.interactions.split import (
     SPLITS,
@@ -224,6 +225,41 @@ def assign_splits(table: pd.DataFrame, groups: pd.Series, previous: pd.DataFrame
     return inherit_split(table, previous, groups, sequels)
 
 
+def load_extra_train(catalog: set[int]) -> pd.DataFrame | None:
+    """Пользователи другого сайта (PROTOCOL.extra_train_from) - только для train.
+
+    Они не влияют на каталог, группы и target Shikimori: добавляются после разбиения, поэтому val и
+    test остаются теми же, и сравнение «с ними / без них» идёт на тех же пользователях.
+
+    :param catalog: Каталог: строки вне его отбрасываются.
+    :returns: DataFrame с флагами меток и split = "train"; None, если источник не задан.
+    """
+    if PROTOCOL.extra_train_from is None:
+        return None
+    rates = pd.read_csv(config.PROCESSED / PROTOCOL.extra_train_from / "user_anime_rates.csv")
+    shared = mal.shared_schema(rates, PROTOCOL.extra_user_offset)
+    shared = restrict_to_catalog(shared, catalog)
+    extra = mark_positives(shared)
+    extra["split"] = "train"
+    return extra
+
+
+def add_extra_train(table: pd.DataFrame, extra: pd.DataFrame | None) -> pd.DataFrame:
+    """Добавляет к таблице train-пользователей другого сайта и колонку source.
+
+    :param table: Таблица Shikimori после разбиения.
+    :param extra: Результат load_extra_train.
+    :returns: Новая таблица.
+    """
+    table = table.assign(source="shikimori")
+    if extra is None:
+        return table
+    overlap = set(extra["user_id"]) & set(table["user_id"])
+    require(not overlap, "Extra train users overlap Shikimori user ids")
+    extra = extra.assign(source=PROTOCOL.extra_train_from)
+    return pd.concat([table, extra], ignore_index=True)
+
+
 def eval_users_below_min(table: pd.DataFrame) -> int:
     """Сколько val/test-пользователей имеют меньше PROTOCOL.min_positives_per_user позитивов.
 
@@ -267,6 +303,8 @@ def main() -> None:
     table["split"], moved_targets = assign_splits(table, groups, previous, sequels)
     logs.counts(logger, "строки по частям разбиения", table["split"])
     table, dropped_users = drop_unusable_users(table)
+    extra = load_extra_train(catalog)
+    table = add_extra_train(table, extra)
     logs.table(logger, "таблица взаимодействий после ограничения каталогом", table)
 
     # 3. признаки, зависящие от других строк пользователя, - по известной части
@@ -277,6 +315,9 @@ def main() -> None:
     summary["dropped_eval_users"] = dropped_users
     summary["targets_moved_for_holes"] = moved_targets
     summary["eval_users_below_min_positives"] = eval_users_below_min(table)
+    is_extra = table["source"] != "shikimori"
+    summary["extra_train_users"] = int(table.loc[is_extra, "user_id"].nunique())
+    summary["extra_train_rows"] = int(is_extra.sum())
     config.INTERACTIONS.mkdir(parents=True)
     write_outputs(table, catalog, summary)
     summary_text = json.dumps(summary, ensure_ascii=False, indent=2)

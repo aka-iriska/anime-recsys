@@ -19,6 +19,13 @@ class ProtocolSettings:
         p_liked - политика core.feedback, та же, что в выдаче (с interactions_v3).
     :cvar inherit_split_from: Версия протокола, из которой берутся группы пользователей и каталог;
         None - разбить заново. Наследование сохраняет тех же val/test-пользователей при смене метки.
+    :cvar extra_train_from: Папка в data/processed с пользователями другого сайта, которые добавляются
+        только в train (с interactions_v4 - mal_v1); None - только Shikimori.
+    :cvar extra_user_offset: Сдвиг их user_id, чтобы не пересечься с id Shikimori (у Shikimori меньше 2 млн).
+    :cvar feed_source: Сайт, для чьих пользователей строится лента (колонка source). Пользователи
+        extra_train_from участвуют только в обучении iALS: примеры CatBoost и популярность считаются
+        по feed_source. У пользователей MAL (снимок 2022-03-27) нет аниме новее снимка, и с ними
+        новые аниме выглядели бы непопулярными и плохими кандидатами.
     :cvar min_explicit_for_mean: Минимум явных оценок пользователя для флага p_above_mean.
     :cvar min_positives_per_user: Пользователь с меньшим числом позитивов всегда в train.
     :cvar val_user_fraction: Доля оцениваемых пользователей в val.
@@ -32,6 +39,9 @@ class ProtocolSettings:
     min_completed_per_anime: int = 5
     main_positive: str = "p_liked"
     inherit_split_from: str | None = "interactions_v2"
+    extra_train_from: str | None = "mal_v1"
+    extra_user_offset: int = 10_000_000
+    feed_source: str = "shikimori"
     min_explicit_for_mean: int = 5
     min_positives_per_user: int = 5
     val_user_fraction: float = 0.1
