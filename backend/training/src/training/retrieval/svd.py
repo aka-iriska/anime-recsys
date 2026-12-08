@@ -93,7 +93,7 @@ def fold_in(item_factors: np.ndarray, history: np.ndarray) -> np.ndarray:
     Идея: вектор пользователя - сумма векторов аниме из его истории. Это то же самое,
     что умножить его бинарный вектор «что смотрел» (длины n_items) на матрицу факторов.
     """
-    result = np.zeros(shape=(item_factors.shape[1]))
+    result = np.zeros(shape=item_factors.shape[1])
 
     user_animes = item_factors[history] # (m_items, k)
     result = user_animes.sum(axis=0)

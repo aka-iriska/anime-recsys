@@ -29,7 +29,7 @@ class UserSplit:
     """Что модель знает о пользователе и что у него спрятано (номера столбцов матрицы).
 
     :cvar user_id: Пользователь.
-    :cvar input_completed: Досмотренное из input - по нему считается вектор пользователя.
+    :cvar input_positive: Позитивы из input (is_positive) - по ним считается вектор пользователя.
     :cvar input_all: Всё из input (любой статус) - это не может быть кандидатом.
     :cvar target: Спрятанные ответы - будущие метки 1.
     :cvar fold: Часть для train-пользователя, -1 для val/test.
@@ -37,7 +37,7 @@ class UserSplit:
     """
 
     user_id: int
-    input_completed: np.ndarray
+    input_positive: np.ndarray
     input_all: np.ndarray
     target: np.ndarray
     fold: int = -1
@@ -45,11 +45,11 @@ class UserSplit:
 
 
 def eligible_train_users(table: pd.DataFrame, train_users: np.ndarray) -> tuple[dict[int, pd.DataFrame], dict[int, int], list[int]]:
-    """Строки train-пользователей, их номера строк в матрице и те, кому хватает completed.
+    """Строки train-пользователей, их номера строк в матрице и те, кому хватает позитивов.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param train_users: user_id в порядке строк матрицы из knn.build_train_matrix.
-    :returns: ({user_id: строки}, {user_id: строка матрицы}, user_id с >= RANKING.min_completed_per_user completed).
+    :returns: ({user_id: строки}, {user_id: строка матрицы}, user_id с >= RANKING.min_completed_per_user позитивов).
     """
     # все строки train-пользователей (любой статус), в фиксированном порядке для воспроизводимости
     train = table[table["split"] == "train"]
@@ -63,11 +63,11 @@ def eligible_train_users(table: pd.DataFrame, train_users: np.ndarray) -> tuple[
     for row, user_id in enumerate(train_users):
         row_of[int(user_id)] = row
 
-    # оставляем пользователей, у которых достаточно completed, чтобы было что прятать
+    # оставляем пользователей, у которых достаточно позитивов, чтобы было что прятать
     eligible = []
     for user_id, rows in by_user.items():
-        n_completed = (rows["status"] == "completed").sum()
-        if int(user_id) in row_of and n_completed >= RANKING.min_completed_per_user:
+        n_positive = rows["is_positive"].sum()
+        if int(user_id) in row_of and n_positive >= RANKING.min_completed_per_user:
             eligible.append(int(user_id))
     return by_user, row_of, eligible
 
@@ -84,26 +84,26 @@ def split_one_user(rows: pd.DataFrame, item_ids: np.ndarray, sequels: dict[int, 
     :param row: Строка пользователя в обучающей матрице.
     :returns: UserSplit; None, если спрятать нечего.
     """
-    # все аниме пользователя как номера столбцов матрицы и отдельно его completed
+    # все аниме пользователя как номера столбцов матрицы и отдельно его позитивы
     user_id = int(rows["user_id"].iloc[0])
     anime_ids = rows["anime_id"].to_numpy()
     cols = np.searchsorted(item_ids, anime_ids)
-    is_completed = (rows["status"] == "completed").to_numpy()
-    completed = cols[is_completed]
+    is_positive = rows["is_positive"].to_numpy()
+    positive = cols[is_positive]
 
-    # прячем 20% completed без «дыр» во франшизах: это будущие метки 1
-    completed_ids = item_ids[completed]
-    hidden = split.pick_targets(completed_ids, sequels, rng, PROTOCOL.target_fraction)
+    # прячем 20% позитивов без «дыр» во франшизах: это будущие метки 1
+    positive_ids = item_ids[positive]
+    hidden = split.pick_targets(positive_ids, sequels, rng, PROTOCOL.target_fraction)
     target = np.searchsorted(item_ids, hidden)
 
     # спрятать нечего: пользователь не даёт примеров
     if len(target) == 0:
         return None
 
-    # input - всё остальное: по completed из него считаем вектор, всё из него исключаем из кандидатов
-    input_completed = np.setdiff1d(completed, target)
+    # input - всё остальное: по позитивам из него считаем вектор, всё из него исключаем из кандидатов
+    input_positive = np.setdiff1d(positive, target)
     input_all = np.setdiff1d(cols, target)
-    return UserSplit(user_id=user_id, input_completed=input_completed, input_all=input_all,
+    return UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all,
                      target=np.sort(target), fold=int(fold), row=row)
 
 
@@ -116,7 +116,7 @@ def check_no_holes(users: dict[int, UserSplit], item_ids: np.ndarray, sequels: d
     """
     holes = 0
     for user in users.values():
-        kept_ids = item_ids[user.input_completed]
+        kept_ids = item_ids[user.input_positive]
         kept = set(kept_ids.tolist())
         target_ids = item_ids[user.target]
         for anime_id in target_ids.tolist():
@@ -135,7 +135,7 @@ def log_fold_summary(users: dict[int, UserSplit]) -> None:
 
     summary_rows = []
     for user in users.values():
-        summary_rows.append({"fold": user.fold, "input": len(user.input_completed), "target": len(user.target)})
+        summary_rows.append({"fold": user.fold, "input": len(user.input_positive), "target": len(user.target)})
     summary = pd.DataFrame(summary_rows)
     by_fold = summary.groupby("fold").agg(users=("input", "size"), input_mean=("input", "mean"), target_mean=("target", "mean"))
     by_fold = by_fold.round(1)
@@ -143,10 +143,10 @@ def log_fold_summary(users: dict[int, UserSplit]) -> None:
 
 
 def split_train_users(table: pd.DataFrame, item_ids: np.ndarray, train_users: np.ndarray) -> dict[int, UserSplit]:
-    """Для train-пользователей с >= RANKING.min_completed_per_user completed: часть, input и target.
+    """Для train-пользователей с >= RANKING.min_completed_per_user позитивов: часть, input и target.
 
     target выбирается тем же правилом, что у val/test (split.pick_targets): без аниме,
-    продолжение которого пользователь досмотрел.
+    продолжение которого у пользователя среди позитивов.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param item_ids: Отсортированные anime_id каталога (порядок столбцов матрицы).
@@ -176,7 +176,7 @@ def split_train_users(table: pd.DataFrame, item_ids: np.ndarray, train_users: np
 
 
 def input_histories(table: pd.DataFrame, item_ids: np.ndarray, users: dict[int, UserSplit], group: str = "val") -> pd.DataFrame:
-    """Что «знает» модель о каждом пользователе датасета: его completed из input.
+    """Что «знает» модель о каждом пользователе датасета: его позитивы из input.
 
     Признаки пары считаются только по этой истории: спрятанные ответы в неё не входят.
 
@@ -188,13 +188,13 @@ def input_histories(table: pd.DataFrame, item_ids: np.ndarray, users: dict[int, 
     """
     frames = []
 
-    # train: completed без спрятанных 20% - тот же input, что видела модель части
+    # train: позитивы без спрятанных 20% - тот же input, что видела модель части
     for user_id, user in users.items():
-        anime_ids = item_ids[user.input_completed]
+        anime_ids = item_ids[user.input_positive]
         frame = pd.DataFrame({"user_id": user_id, "anime_id": anime_ids})
         frames.append(frame)
 
-    # val/test: completed из их input
+    # val/test: позитивы из их input
     histories = knn.build_histories(table, group, item_ids)
     for user_id, columns in histories.items():
         anime_ids = item_ids[columns]
@@ -205,18 +205,18 @@ def input_histories(table: pd.DataFrame, item_ids: np.ndarray, users: dict[int, 
     return history
 
 
-def top_candidates(model, input_completed: np.ndarray, input_all: np.ndarray, n_items: int) -> tuple[np.ndarray, np.ndarray]:
+def top_candidates(model, input_positive: np.ndarray, input_all: np.ndarray, n_items: int) -> tuple[np.ndarray, np.ndarray]:
     """Топ-RETRIEVAL.n_candidates кандидатов iALS для одного пользователя.
 
     :param model: Обученная iALS-модель (als.fit_als).
-    :param input_completed: Индексы его completed из input (для вектора пользователя).
+    :param input_positive: Индексы его позитивов из input (для вектора пользователя).
     :param input_all: Индексы всех его аниме из input (не могут быть кандидатами).
     :param n_items: Число аниме в каталоге.
     :returns: (индексы кандидатов, их баллы), по убыванию балла.
     """
 
     # баллы всех аниме по истории пользователя - тот же шаг, что в ленте iALS
-    scores = als.score_items(model, input_completed, n_items)
+    scores = als.score_items(model, input_positive, n_items)
     scores = scores.astype(np.float64)
 
     # уже знакомое пользователю не рекомендуем
@@ -297,7 +297,7 @@ def candidates_for(model, users: list[UserSplit], group: str, item_ids: np.ndarr
     n_items = len(item_ids)
     for user in users:
         # кандидаты по input и метки по спрятанному
-        top, scores = top_candidates(model, user.input_completed, user.input_all, n_items)
+        top, scores = top_candidates(model, user.input_positive, user.input_all, n_items)
         rows = candidate_rows(group, user.fold, user.user_id, top, scores, user.target, item_ids)
         frames.append(rows)
     return pd.concat(frames, ignore_index=True)
@@ -330,7 +330,6 @@ def build_train_candidates(matrix: np.ndarray, item_ids: np.ndarray, users: dict
 
 
 def build_eval_candidates(table: pd.DataFrame,
-                          catalog: np.ndarray,
                           matrix: np.ndarray,
                           item_ids: np.ndarray,
                           group: str = "val"
@@ -338,7 +337,6 @@ def build_eval_candidates(table: pd.DataFrame,
     """Кандидаты для val (или test): iALS обучен на всех train-пользователях.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param catalog: Массив anime_id каталога.
     :param matrix: Матрица (n_users, n_items) из knn.build_train_matrix.
     :param item_ids: Отсортированные anime_id каталога.
     :param group: "val" или "test".
@@ -348,7 +346,7 @@ def build_eval_candidates(table: pd.DataFrame,
     nobody = np.array([], dtype=int)
     model = fit_without(matrix, nobody)
 
-    # для каждого пользователя: что он уже знает (seen), что спрятано (targets) и его completed из input
+    # для каждого пользователя: что он уже знает (seen), что спрятано (targets) и его позитивы из input
     cases = protocol.build_cases(table, group)
     histories = knn.build_histories(table, group, item_ids)
     empty = np.array([], dtype=int)
@@ -359,8 +357,8 @@ def build_eval_candidates(table: pd.DataFrame,
         target_ids = np.array(sorted(targets), dtype=int)
         input_all = np.searchsorted(item_ids, seen_ids)
         target = np.searchsorted(item_ids, target_ids)
-        input_completed = histories.get(user_id, empty)
-        users.append(UserSplit(user_id=user_id, input_completed=input_completed, input_all=input_all, target=target))
+        input_positive = histories.get(user_id, empty)
+        users.append(UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all, target=target))
 
     candidates = candidates_for(model, users, group, item_ids)
 
@@ -390,7 +388,7 @@ def build() -> tuple[pd.DataFrame, pd.DataFrame]:
     train_targets = pd.DataFrame({"group": "train", "user_id": list(users), "n_targets": n_targets})
 
     # val: кандидаты от iALS по всем train-пользователям
-    val_candidates, val_targets = build_eval_candidates(table, catalog, matrix, item_ids, "val")
+    val_candidates, val_targets = build_eval_candidates(table, matrix, item_ids, "val")
 
     # общий датасет: train и val в одной таблице, различаются колонкой group
     candidates = pd.concat([train_candidates, val_candidates], ignore_index=True)

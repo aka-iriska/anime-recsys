@@ -17,11 +17,11 @@ install: ## окружение backend/.venv: пакеты core, serving, traini
 	uv sync --project backend
 
 # ---------- данные (результат - backend/data/processed)
-data: ## сырые выгрузки -> таблицы shikimori_v1 -> протокол interactions_v2 (каталог, разбиение)
+data: ## сырые выгрузки -> таблицы shikimori_v1 -> протокол interactions_v3 (каталог, разбиение)
 	$(TRAIN).ingestion.build_dataset
 	$(TRAIN).interactions.prepare
 
-ranking-data: ## датасет для CatBoost ranking_v2: 100 кандидатов iALS на пользователя, 5 частей
+ranking-data: ## датасет для CatBoost ranking_v3: 100 кандидатов iALS на пользователя, 5 частей
 	$(TRAIN).ranking.dataset
 
 # ---------- эксперименты на val (E01-E08)
@@ -46,7 +46,7 @@ export: ## итоговые iALS и CatBoost и данные правил -> bac
 	$(TRAIN).pipelines.export_models
 
 posters: ## ссылки на постеры каталога -> backend/data/posters (нужен PARSER=путь к shikimori-parse)
-	cd $(strip $(PARSER))/examples && uv run python parse_posters.py --ids "$(CURDIR)/backend/data/processed/interactions_v2/catalog.csv" --output "$(CURDIR)/backend/data/posters"
+	cd $(strip $(PARSER))/examples && uv run python parse_posters.py --ids "$(CURDIR)/backend/data/processed/interactions_v3/catalog.csv" --output "$(CURDIR)/backend/data/posters"
 
 api: ## API на http://localhost:8000 с перезапуском при правках кода
 	$(UV) uvicorn serving.api:app --port 8000 --reload

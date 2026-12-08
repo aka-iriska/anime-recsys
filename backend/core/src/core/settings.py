@@ -16,6 +16,9 @@ class ProtocolSettings:
     :cvar min_completed_per_anime: Аниме попадает в каталог, если его досмотрели не меньше
         стольких train-пользователей.
     :cvar main_positive: Колонка-флаг основного позитива (остальные - контрольные срезы).
+        p_liked - политика core.feedback, та же, что в выдаче (с interactions_v3).
+    :cvar inherit_split_from: Версия протокола, из которой берутся группы пользователей и каталог;
+        None - разбить заново. Наследование сохраняет тех же val/test-пользователей при смене метки.
     :cvar min_explicit_for_mean: Минимум явных оценок пользователя для флага p_above_mean.
     :cvar min_positives_per_user: Пользователь с меньшим числом позитивов всегда в train.
     :cvar val_user_fraction: Доля оцениваемых пользователей в val.
@@ -27,7 +30,8 @@ class ProtocolSettings:
 
     kept_kinds: tuple[str, ...] = ("tv", "movie", "ova", "ona", "special", "tv_special")
     min_completed_per_anime: int = 5
-    main_positive: str = "p_completed"
+    main_positive: str = "p_liked"
+    inherit_split_from: str | None = "interactions_v2"
     min_explicit_for_mean: int = 5
     min_positives_per_user: int = 5
     val_user_fraction: float = 0.1
@@ -60,7 +64,7 @@ class RankingSettings:
     """Ranking: датасет кандидатов и CatBoost (E06-E07).
 
     :cvar n_folds: На сколько частей делим train-пользователей (iALS каждой части - без неё).
-    :cvar min_completed_per_user: Train-пользователь даёт примеры, если досмотрел не меньше.
+    :cvar min_completed_per_user: Train-пользователь даёт примеры, если позитивов (is_positive) не меньше.
     :cvar iterations: Число деревьев CatBoost.
     :cvar learning_rate: Темп обучения CatBoost.
     :cvar depth: Глубина деревьев CatBoost.
@@ -104,12 +108,30 @@ class EvaluationSettings:
     coverage_factor: float = 10.0
 
 
+@dataclass(frozen=True)
+class FeedbackSettings:
+    """Политика меток для списка пользователя в выдаче (этап 1, docs/tasks.md).
+
+    :cvar low_score: Оценка от 1 до low_score - явный негатив; 0 - оценки нет.
+    :cvar min_explicit_for_mean: Сколько явных оценок нужно, чтобы знать шкалу пользователя
+        (негатив «ниже средней», core.feedback.below_mean_mask).
+    :cvar negative_weight: Сила понижения кандидата за близость к негативу: из итогового балла
+        ленты (в единицах стандартного отклонения) вычитается negative_weight × наибольший
+        косинус векторов iALS кандидата и негативов (отрицательный косинус считается нулём).
+    """
+
+    low_score: int = 4
+    min_explicit_for_mean: int = 5
+    negative_weight: float = 2.0
+
+
 # принятые решения; обучение читает их отсюда, экспорт пишет их в артефакты выдачи
 PROTOCOL = ProtocolSettings()
 RETRIEVAL = RetrievalSettings()
 RANKING = RankingSettings()
 RERANK = RerankSettings()
 EVALUATION = EvaluationSettings()
+FEEDBACK = FeedbackSettings()
 
 
 def as_manifest(**groups) -> dict:

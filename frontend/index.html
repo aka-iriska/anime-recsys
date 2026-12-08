@@ -47,24 +47,31 @@
         <h1 class="app__title">Лента аниме по тому, что вы досмотрели. <span class="muted">Модель учится на списках 2 000 зрителей Shikimori.</span></h1>
       </div>
 
-      <div class="controls grid" aria-label="Ваши списки">
-        <div class="field search span-5">
-          <label for="search">Добавить досмотренное</label>
-          <input id="search" type="search" placeholder="Евангелион, Bebop, Атака титанов…" autocomplete="off"
-                 role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
-          <ul id="results" class="results" role="listbox" hidden></ul>
+      <div class="controls grid" aria-label="Ваш список">
+        <div class="span-5 sources">
+          <div class="field search">
+            <label for="search">Добавить аниме</label>
+            <input id="search" type="search" placeholder="Евангелион, Bebop, Атака титанов…" autocomplete="off"
+                   role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list">
+            <ul id="results" class="results" role="listbox" hidden></ul>
+          </div>
+          <form id="import" class="field import">
+            <label for="nickname">Или загрузить список с Shikimori</label>
+            <div class="import__row">
+              <input id="nickname" type="text" placeholder="Ник на Shikimori" autocomplete="off" required maxlength="100">
+              <button id="import-button" class="btn btn--secondary" type="submit">Загрузить</button>
+            </div>
+            <p id="import-status" class="side-note" role="status"></p>
+          </form>
         </div>
         <div class="span-7 lists">
-          <div class="list-group">
-            <h2 class="side-title">Досмотрено</h2>
-            <ul id="history" class="chips" aria-label="Досмотренные"></ul>
-            <p id="history-empty" class="side-note">Пока пусто: лента покажет популярное. Добавьте пару аниме - она станет вашей.</p>
+          <div class="list-head">
+            <h2 class="side-title">Мой список</h2>
+            <div id="status-tabs" class="list-tabs" role="group" aria-label="Показать записи со статусом"></div>
           </div>
-          <div class="list-group">
-            <h2 class="side-title">Не показывать</h2>
-            <ul id="excluded" class="chips" aria-label="Скрытые"></ul>
-            <p id="excluded-empty" class="side-note">Скрытые из ленты появятся здесь.</p>
-          </div>
+          <ul id="entries" class="entries" aria-label="Записи списка"></ul>
+          <p id="entries-empty" class="side-note">Пока пусто: лента покажет популярное. Добавьте пару аниме или загрузите список - она станет вашей.</p>
+          <p class="side-note">Позитив для модели - досмотренное с оценкой 5-10 или без оценки. «Брошено» и оценка 1-4 опускают похожее в ленте.</p>
         </div>
       </div>
 
@@ -90,10 +97,35 @@
         <p class="feed-card__meta"></p>
         <p class="feed-card__reason"></p>
         <div class="feed-card__actions">
-          <button class="btn btn--secondary btn--sm watched" type="button">Досмотрел</button>
-          <button class="btn btn--secondary btn--sm skip-item" type="button">Скрыть</button>
+          <button class="btn btn--secondary btn--sm" type="button" data-status="completed">Досмотрел</button>
+          <button class="btn btn--secondary btn--sm" type="button" data-status="planned">В планы</button>
+          <button class="btn btn--secondary btn--sm" type="button" data-status="dropped">Бросил</button>
+          <button class="btn btn--secondary btn--sm" type="button" data-status="hidden">Скрыть</button>
         </div>
       </div>
+    </li>
+  </template>
+
+  <template id="entry-template">
+    <li class="entry">
+      <span class="entry__title"></span>
+      <select class="entry__status" aria-label="Статус">
+        <option value="completed">Досмотрено</option>
+        <option value="watching">Смотрю</option>
+        <option value="rewatching">Пересматриваю</option>
+        <option value="planned">В планах</option>
+        <option value="on_hold">Отложено</option>
+        <option value="dropped">Брошено</option>
+        <option value="hidden">Скрыто</option>
+      </select>
+      <select class="entry__score" aria-label="Оценка">
+        <option value="0">-</option>
+        <option value="10">10</option><option value="9">9</option><option value="8">8</option>
+        <option value="7">7</option><option value="6">6</option><option value="5">5</option>
+        <option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option>
+      </select>
+      <button class="entry__icon entry__favourite" type="button" aria-pressed="false">★</button>
+      <button class="entry__icon entry__remove" type="button">×</button>
     </li>
   </template>
 

@@ -80,7 +80,7 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
     # кандидаты iALS для test-пользователей и их признаки
     inputs = rk.load_ranking_inputs()
     matrix, _, item_ids = knn.build_train_matrix(inputs.table, context.catalog)
-    candidates, _ = rd.build_eval_candidates(inputs.table, context.catalog, matrix, item_ids, GROUP)
+    candidates, _ = rd.build_eval_candidates(inputs.table, matrix, item_ids, GROUP)
     features = rk.assemble_features(candidates, inputs.table, item_ids, inputs.users, GROUP)
     scored = rk.score_split(model, features, columns, GROUP)
 

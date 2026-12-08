@@ -44,7 +44,7 @@ def build_matrix(rows: pd.DataFrame, item_ids: np.ndarray) -> tuple[np.ndarray, 
 def build_train_matrix(
     table: pd.DataFrame, catalog: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Строит матрицу «пользователь × аниме» по train-пользователям (бинарное completed).
+    """Строит матрицу «пользователь × аниме» по train-пользователям (бинарный позитив is_positive).
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: Массив anime_id допустимого каталога.
@@ -52,10 +52,10 @@ def build_train_matrix(
         типа float32; строки соответствуют отсортированным user_ids, столбцы -
         отсортированным item_ids. Память: n_users × n_items × 4 байта (~40 МБ).
     """
-    train = table[(table["split"] == "train") & (table["status"] == "completed")]
+    train = table[(table["split"] == "train") & table["is_positive"]]
     item_ids = np.sort(catalog)
     matrix, user_ids = build_matrix(train, item_ids)
-    logs.matrix(logger, "матрица train: пользователи x аниме, 1 = досмотрел", matrix)
+    logs.matrix(logger, "матрица train: пользователи x аниме, 1 = позитив", matrix)
     return matrix, user_ids, item_ids
 
 
@@ -73,8 +73,11 @@ def user_weights(matrix: np.ndarray, form: int = 0) -> np.ndarray:
     completed = matrix.sum(axis=1)  # сумма строки: сколько аниме досмотрел каждый пользователь
     completed = np.maximum(completed, 1)  # пустая строка: делим на 1, а не на 0
     match form:
-        case 1: return 1/np.sqrt(completed)
-        case 2: return 1/np.log1p(completed)  # log(1 + n): при n = 1 обычный log дал бы деление на 0
+        case 1:
+            return 1/np.sqrt(completed)
+        case 2:
+            # log(1 + n): при n = 1 обычный log дал бы деление на 0
+            return 1/np.log1p(completed)
 
     return 1/completed
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -43,45 +45,74 @@ def standardize(values: np.ndarray) -> np.ndarray:
     return (values - values.mean()) / spread
 
 
-def rerank(anime_ids: np.ndarray, scores: np.ndarray, popularity: np.ndarray, franchise_of: pd.Series,
-           completed: set[int], prequels: dict[int, set[int]], k: int = RERANK.feed_length,
-           max_per_franchise: int | None = RERANK.max_per_franchise,
-           popularity_weight: float = RERANK.popularity_weight,
-           require_prequel: bool = True) -> np.ndarray:
-    """Итоговая лента пользователя: продуктовые правила поверх порядка ranking.
+@dataclass(frozen=True)
+class Candidates:
+    """Кандидаты одного пользователя и всё, что о них знает лента.
 
-    Шаги: (1) убираем продолжения без досмотренного приквела; (2) итоговый балл -
-    стандартизованный балл ranking минус popularity_weight × стандартизованная популярность;
-    (3) идём по убыванию итогового балла и пропускаем аниме сверх max_per_franchise из одной
-    франшизы; (4) если лента так и не набрала k, добираем пропущенными по лимиту франшизы
-    (правило о приквелах не ослабляем). По умолчанию - принятая настройка core.settings.RERANK (E08).
-
-    :param anime_ids: Кандидаты пользователя (anime_id), форма (n,).
-    :param scores: Балл ranking для каждого кандидата, форма (n,).
-    :param popularity: Популярность каждого кандидата (log(1 + число зрителей)), форма (n,).
-    :param franchise_of: anime_id → франшиза (franchise.load_franchise_names или артефакт).
-    :param completed: anime_id досмотренного пользователем.
-    :param prequels: anime_id → прямые приквелы (franchise.load_prequels(catalog) или артефакт).
-    :param k: Длина ленты.
-    :param max_per_franchise: Не больше стольких аниме одной франшизы; None - без ограничения.
-    :param popularity_weight: Сила штрафа за популярность; 0 - без штрафа.
-    :param require_prequel: False - не применять правило «сначала приквел» (для сравнения).
-    :returns: anime_id ленты по порядку показа, не длиннее k (короче, только если кандидатов
-        после правила о приквелах меньше k).
+    :cvar anime_ids: anime_id кандидатов, форма (n,).
+    :cvar scores: Балл ranking для каждого кандидата, форма (n,).
+    :cvar popularity: Популярность каждого кандидата (log(1 + число зрителей)), форма (n,).
+    :cvar penalty: Понижение каждого кандидата за близость к негативам пользователя в единицах
+        стандартного отклонения, форма (n,); None - без понижения.
     """
-    # 1. продолжения без досмотренного приквела не показываем
-    if require_prequel:
-        allowed = allowed_by_prequel(anime_ids, completed, prequels)
-        anime_ids = anime_ids[allowed]
-        scores = scores[allowed]
-        popularity = popularity[allowed]
 
-    # 2. итоговый балл: ranking минус штраф за популярность, в сопоставимых единицах
-    final = standardize(scores) - popularity_weight * standardize(popularity)
-    order = np.argsort(-final, kind="stable")
+    anime_ids: np.ndarray
+    scores: np.ndarray
+    popularity: np.ndarray
+    penalty: np.ndarray | None = None
 
-    # 3. по убыванию балла, не больше max_per_franchise аниме одной франшизы
-    franchises = franchise_of.reindex(anime_ids).to_numpy()
+    def subset(self, mask: np.ndarray) -> Candidates:
+        """Только кандидаты, отмеченные маской.
+
+        :param mask: Маска формы (n,).
+        :returns: Candidates той же структуры.
+        """
+        penalty = None if self.penalty is None else self.penalty[mask]
+        return Candidates(self.anime_ids[mask], self.scores[mask], self.popularity[mask], penalty)
+
+
+@dataclass(frozen=True)
+class FeedRules:
+    """Правила ленты и данные каталога для них.
+
+    :cvar franchise_of: anime_id → франшиза (franchise.load_franchise_names или артефакт).
+    :cvar prequels: anime_id → прямые приквелы (franchise.load_prequels(catalog) или артефакт).
+    :cvar max_per_franchise: Не больше стольких аниме одной франшизы; None - без ограничения.
+    :cvar popularity_weight: Сила штрафа за популярность; 0 - без штрафа.
+    :cvar require_prequel: False - не применять правило «сначала приквел» (для сравнения).
+    """
+
+    franchise_of: pd.Series
+    prequels: dict[int, set[int]]
+    max_per_franchise: int | None = RERANK.max_per_franchise
+    popularity_weight: float = RERANK.popularity_weight
+    require_prequel: bool = True
+
+
+def final_scores(candidates: Candidates, popularity_weight: float) -> np.ndarray:
+    """Итоговый балл: ranking минус штрафы за популярность и за близость к негативам, в одних единицах.
+
+    :param candidates: Кандидаты пользователя.
+    :param popularity_weight: Сила штрафа за популярность.
+    :returns: Балл формы (n,): чем больше, тем выше.
+    """
+    final = standardize(candidates.scores) - popularity_weight * standardize(candidates.popularity)
+    if candidates.penalty is not None:
+        final = final - candidates.penalty
+    return final
+
+
+def pick_with_franchise_limit(order: np.ndarray, franchises: np.ndarray, k: int, max_per_franchise: int | None) -> list[int]:
+    """Первые k позиций по порядку, не больше max_per_franchise из одной франшизы.
+
+    Если разных франшиз не хватило на k позиций, лента добирается отложенными, лучшими первыми.
+
+    :param order: Номера кандидатов по убыванию итогового балла.
+    :param franchises: Франшиза каждого кандидата.
+    :param k: Длина ленты.
+    :param max_per_franchise: Лимит франшизы; None - без ограничения.
+    :returns: Номера выбранных кандидатов по порядку показа.
+    """
     feed = []
     skipped = []
     shown_per_franchise = {}
@@ -98,7 +129,39 @@ def rerank(anime_ids: np.ndarray, scores: np.ndarray, popularity: np.ndarray, fr
         feed.append(i)
         shown_per_franchise[name] = shown + 1
 
-    # 4. кандидатов разных франшиз не хватило - добираем отложенными, лучшими первыми
+    # кандидатов разных франшиз не хватило - добираем отложенными, лучшими первыми
     missing = k - len(feed)
     feed.extend(skipped[:missing])
-    return anime_ids[np.array(feed, dtype=int)]
+    return feed
+
+
+def rerank(candidates: Candidates, completed: set[int], rules: FeedRules, k: int = RERANK.feed_length) -> np.ndarray:
+    """Итоговая лента пользователя: продуктовые правила поверх порядка ranking.
+
+    Шаги: (1) убираем продолжения без досмотренного приквела; (2) итоговый балл -
+    стандартизованный балл ranking минус popularity_weight × стандартизованная популярность
+    минус понижение за близость к негативам; (3) идём по убыванию итогового балла и пропускаем
+    аниме сверх max_per_franchise из одной франшизы; (4) если лента так и не набрала k,
+    добираем пропущенными по лимиту франшизы (правило о приквелах не ослабляем). По умолчанию -
+    принятая настройка core.settings.RERANK (E08).
+
+    :param candidates: Кандидаты пользователя с баллами, популярностью и понижением.
+    :param completed: anime_id досмотренного пользователем.
+    :param rules: Правила ленты.
+    :param k: Длина ленты.
+    :returns: anime_id ленты по порядку показа, не длиннее k (короче, только если кандидатов
+        после правила о приквелах меньше k).
+    """
+    # 1. продолжения без досмотренного приквела не показываем
+    if rules.require_prequel:
+        allowed = allowed_by_prequel(candidates.anime_ids, completed, rules.prequels)
+        candidates = candidates.subset(allowed)
+
+    # 2. итоговый балл и порядок по нему
+    final = final_scores(candidates, rules.popularity_weight)
+    order = np.argsort(-final, kind="stable")
+
+    # 3-4. по убыванию балла с лимитом франшизы
+    franchises = rules.franchise_of.reindex(candidates.anime_ids).to_numpy()
+    feed = pick_with_franchise_limit(order, franchises, k, rules.max_per_franchise)
+    return candidates.anime_ids[np.array(feed, dtype=int)]

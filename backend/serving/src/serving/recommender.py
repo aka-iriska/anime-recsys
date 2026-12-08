@@ -11,7 +11,7 @@ import pandas as pd
 from core import logs
 from core.catalog import anime as anime_catalog
 from core.catalog import pairs
-from core.settings import RETRIEVAL
+from core.settings import FEEDBACK, RETRIEVAL
 from serving.artifacts import (
     ALS_ARTIFACTS,
     RANKER_ARTIFACTS,
@@ -25,7 +25,7 @@ from serving.artifacts import (
     load_rerank,
 )
 from serving.directory import AnimeCard, AnimeDirectory
-from serving.rerank import rerank
+from serving.rerank import Candidates, FeedRules, rerank
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -108,6 +108,9 @@ class Recommender:
 
         self.directory = AnimeDirectory(anime, rules.popularity)
         self.manifests = manifests or {}
+
+        # сила понижения за близость к негативам; меняется только для сравнения вариантов
+        self.negative_weight = FEEDBACK.negative_weight
         logs.matrix(logger, "векторы аниме", self.item_factors)
         logger.debug("CatBoost: %d признаков; правила: %s", len(ranker.columns), rules.settings)
 
@@ -261,26 +264,62 @@ class Recommender:
         card = self.directory.card(anime_id)
         return card.title if card is not None else str(anime_id)
 
-    def popular_feed(self, banned: set[int], k: int, completed: Iterable[int] = ()) -> Feed:
+    def negative_penalty(self, anime_ids: np.ndarray, negatives: Iterable[int]) -> np.ndarray:
+        """Понижение кандидатов за близость к негативам пользователя (брошено, низкая оценка).
+
+        Понижение = negative_weight × наибольший косинус вектора iALS кандидата с векторами
+        негативов; отрицательный косинус («непохоже») считается нулём.
+
+        :param anime_ids: anime_id кандидатов из каталога.
+        :param negatives: anime_id негативов; аниме вне каталога не учитываются.
+        :returns: Понижение формы (len(anime_ids),); нули, если негативов в каталоге нет.
+        """
+        negative_ids = self.catalog_history(negatives)
+        if not negative_ids or self.negative_weight == 0:
+            return np.zeros(len(anime_ids))
+
+        # косинус каждого кандидата с каждым негативом
+        candidate_columns = [self.column_of[int(a)] for a in anime_ids]
+        negative_columns = [self.column_of[a] for a in negative_ids]
+        similarity = self.unit_factors[candidate_columns] @ self.unit_factors[negative_columns].T
+
+        # близость к самому похожему негативу; «непохоже» не повышает кандидата
+        closest = similarity.max(axis=1)
+        closest = np.clip(closest, 0.0, None)
+        return self.negative_weight * closest
+
+    def feed_rules(self, popularity_weight: float) -> FeedRules:
+        """Правила ленты из артефактов с заданной силой штрафа за популярность.
+
+        :param popularity_weight: Сила штрафа за популярность (0 в популярной ленте).
+        :returns: FeedRules.
+        """
+        return FeedRules(franchise_of=self.rules.franchise_of, prequels=self.rules.prequels,
+                         max_per_franchise=self.rules.settings.max_per_franchise, popularity_weight=popularity_weight)
+
+    def popular_feed(self, banned: set[int], k: int, completed: Iterable[int] = (),
+                     negatives: Iterable[int] = ()) -> Feed:
         """Лента по популярности с правилами ленты: без продолжений к недосмотренному, одна франшиза - раз.
 
-        В выдаче - лента нового пользователя (истории в каталоге нет); в симуляции - вариант
+        В выдаче - лента нового пользователя (позитивов в каталоге нет); в симуляции - вариант
         «популярность» A/B-теста.
 
         :param banned: anime_id, которые нельзя показывать.
         :param k: Длина ленты.
         :param completed: anime_id досмотренного: продолжения к ним разрешены.
+        :param negatives: anime_id негативов: похожее на них понижается.
         :returns: Feed со strategy = POPULAR.
         """
         allowed = ~np.isin(self.item_ids, list(banned))
         anime_ids = self.item_ids[allowed]
         popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()
         completed_ids = {int(a) for a in completed}
+        penalty = self.negative_penalty(anime_ids, negatives)
 
         # балл - сама популярность, поэтому штраф за популярность здесь не нужен
-        feed_ids = rerank(anime_ids, popularity, popularity, self.rules.franchise_of, completed_ids,
-                          self.rules.prequels, k=k, max_per_franchise=self.rules.settings.max_per_franchise,
-                          popularity_weight=0.0)
+        candidates = Candidates(anime_ids, popularity, popularity, penalty)
+        rules = self.feed_rules(popularity_weight=0.0)
+        feed_ids = rerank(candidates, completed_ids, rules, k=k)
         score_of = dict(zip(anime_ids.tolist(), popularity.tolist()))
         items = []
         for anime_id in feed_ids:
@@ -290,22 +329,26 @@ class Recommender:
         return Feed(items=items, strategy=POPULAR, history_used=0)
 
     def feed(self, history: Iterable[int], exclude: Iterable[int] = (), favourites: Iterable[int] = (),
-             k: int | None = None) -> Feed:
+             k: int | None = None, negatives: Iterable[int] = ()) -> Feed:
         """Лента пользователя: iALS → CatBoost → правила ленты.
 
-        :param history: anime_id досмотренного (по нему строятся вектор и признаки пары).
-        :param exclude: Ещё anime_id, которые нельзя показывать (брошенные, в планах, смотрю).
+        :param history: anime_id позитивов (по ним строятся вектор и признаки пары).
+        :param exclude: Ещё anime_id, которые нельзя показывать (смотрю, в планах, скрытые).
         :param favourites: anime_id избранного.
         :param k: Длина ленты; None - принятая длина из настроек правил (RERANK.feed_length).
+        :param negatives: anime_id явных негативов (брошено, низкая оценка): их не показываем,
+            похожее на них понижаем.
         :returns: Feed: позиции по порядку показа с причинами.
         """
         k = k or self.rules.settings.feed_length
         history = [int(a) for a in history]
+        negatives = [int(a) for a in negatives]
         history_ids = self.catalog_history(history)
-        banned = set(history) | {int(a) for a in exclude}
-        logger.debug("история: %d аниме, из каталога %d, нельзя показывать %d", len(history), len(history_ids), len(banned))
+        banned = set(history) | set(negatives) | {int(a) for a in exclude}
+        logger.debug("история: %d аниме, из каталога %d, негативов %d, нельзя показывать %d",
+                     len(history), len(history_ids), len(negatives), len(banned))
         if not history_ids:
-            return self.popular_feed(banned, k)
+            return self.popular_feed(banned, k, negatives=negatives)
 
         # 1. retrieval: кандидаты iALS
         candidates = self.retrieve(history_ids, banned)
@@ -317,9 +360,10 @@ class Recommender:
         # 3. правила ленты поверх порядка CatBoost
         anime_ids = data["anime_id"].to_numpy()
         popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()
-        feed_ids = rerank(anime_ids, scores, popularity, self.rules.franchise_of, set(history_ids), self.rules.prequels, k=k,
-                          max_per_franchise=self.rules.settings.max_per_franchise,
-                          popularity_weight=self.rules.settings.popularity_weight)
+        penalty = self.negative_penalty(anime_ids, negatives)
+        candidates = Candidates(anime_ids, scores, popularity, penalty)
+        rules = self.feed_rules(popularity_weight=self.rules.settings.popularity_weight)
+        feed_ids = rerank(candidates, set(history_ids), rules, k=k)
 
         # позиции ленты с причинами
         score_of = dict(zip(anime_ids.tolist(), scores.tolist()))

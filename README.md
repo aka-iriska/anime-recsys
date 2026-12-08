@@ -100,7 +100,8 @@ docker compose up --build                            # API on http://localhost:8
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /feed` | Feed for `{"history": [...], "exclude": [...], "favourites": [...], "k": 10}`: iALS takes 100 candidates, CatBoost reorders them, product rules build the top 10. Each item has a poster and a reason: "sequel of …", "related to …", "similar to …". An empty history gives a popularity feed. |
+| `POST /feed` | Feed for `{"entries": [{"anime_id": 1, "status": "completed", "score": 9, "favourite": false}], "exclude": [...], "k": 10}`: completed titles scored 0 or 5-10 drive the model, dropped titles and scores 1-4 push similar titles down, other statuses are only hidden. iALS takes 100 candidates, CatBoost reorders them, product rules build the top 10. Each item has a poster and a reason: "sequel of …", "related to …", "similar to …". No liked titles gives a popularity feed. The plain `history` / `favourites` lists still work. |
+| `GET /shikimori/{nickname}/list` | A user's public Shikimori list and favourites, so the history doesn't have to be typed in |
 | `GET /anime/search?q=` | Title search in Russian or romaji, to build a history |
 | `GET /anime/{id}` | Title card |
 | `GET /info` | Build date, data version and settings of every model |

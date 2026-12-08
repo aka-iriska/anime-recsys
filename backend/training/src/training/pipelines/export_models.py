@@ -38,12 +38,12 @@ def production_matrix(table: pd.DataFrame, catalog: np.ndarray) -> tuple[np.ndar
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: Массив anime_id каталога.
-    :returns: (matrix, item_ids): бинарная матрица completed формы (n_users, n_items) и
+    :returns: (matrix, item_ids): бинарная матрица позитивов формы (n_users, n_items) и
         отсортированные anime_id столбцов.
     """
-    completed = table[table["status"] == "completed"]
+    positives = table[table["is_positive"]]
     item_ids = np.sort(catalog)
-    matrix, _ = knn.build_matrix(completed, item_ids)
+    matrix, _ = knn.build_matrix(positives, item_ids)
     return matrix, item_ids
 
 

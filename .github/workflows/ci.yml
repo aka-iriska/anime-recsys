@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  ruff:
+    name: ruff (flake8 rules + imports)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v6
+    - name: Lint (settings in backend/pyproject.toml)
+      run: uvx ruff check --output-format github
+
+  pylint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v6
+    - name: Install the workspace (Python from backend/.python-version)
+      run: uv sync --all-packages
+    - name: Lint (settings in backend/pyproject.toml)
+      run: uv run --with pylint pylint $(git ls-files '*.py')
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v6
+    - name: Install the workspace
+      run: uv sync --all-packages
+    # API-тесты нужны артефакты из backend/models/ (их нет в git), без них pytest их пропускает
+    - name: Run tests
+      run: uv run pytest -v -rs

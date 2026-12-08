@@ -100,6 +100,83 @@ def split_rows(table: pd.DataFrame, groups: pd.Series, sequels: dict[int, set[in
     return split
 
 
+def groups_from(previous: pd.DataFrame) -> pd.Series:
+    """Группа каждого пользователя прежней версии протокола: 'train', 'val' или 'test'.
+
+    :param previous: Таблица прежнего config.INTERACTIONS (user_id, split).
+    :returns: Series с индексом user_id.
+    """
+    first_split = previous.groupby("user_id")["split"].first()
+    groups = first_split.str.replace("_input", "").str.replace("_target", "")
+    return groups.rename("user_group")
+
+
+def move_target_holes(table: pd.DataFrame, split: pd.Series, sequels: dict[int, set[int]]) -> tuple[pd.Series, int]:
+    """Переносит в input спрятанные аниме, продолжение которых лежит в input-позитивах.
+
+    Повторяет, пока «дыр» не останется: перенос одного аниме в input может открыть «дыру» у другого.
+
+    :param table: Таблица с user_id, anime_id, is_positive (индекс как у split).
+    :param split: split каждой строки.
+    :param sequels: Результат franchise.load_sequels.
+    :returns: (исправленный split, число перенесённых строк).
+    """
+    split = split.copy()
+    moved = 0
+    while True:
+        # пары (пользователь, аниме) среди input-позитивов
+        is_input = split.isin(["val_input", "test_input"]) & table["is_positive"]
+        inputs = table[is_input]
+        input_pairs = set(zip(inputs["user_id"], inputs["anime_id"]))
+
+        # спрятанные строки, у которых продолжение есть в input
+        holes = []
+        targets = table[split.isin(TARGET_SPLITS)]
+        for index, user_id, anime_id in zip(targets.index, targets["user_id"], targets["anime_id"]):
+            own_sequels = sequels.get(anime_id, set())
+            if any((user_id, sequel) in input_pairs for sequel in own_sequels):
+                holes.append(index)
+        if not holes:
+            return split, moved
+
+        # такие строки становятся известной частью
+        split.loc[holes] = split.loc[holes].str.replace("_target", "_input")
+        moved += len(holes)
+
+
+def inherit_split(table: pd.DataFrame, previous: pd.DataFrame, groups: pd.Series,
+                  sequels: dict[int, set[int]]) -> tuple[pd.Series, int]:
+    """split каждой строки по прежней версии протокола - при смене метки позитива.
+
+    Пользователи остаются в своих группах. У val/test target остаётся прежний target, если
+    строка позитивна и под новой меткой; остальное уходит в input. Так val/test-пользователи
+    и их ответы почти не меняются, и сравнение версий честнее, чем при новом случайном разбиении.
+
+    :param table: Таблица с user_id, anime_id, is_positive (только пользователи previous).
+    :param previous: Таблица прежнего config.INTERACTIONS (user_id, anime_id, split).
+    :param groups: Результат groups_from(previous).
+    :param sequels: Результат franchise.load_sequels.
+    :returns: (split каждой строки, число target, перенесённых в input из-за «дыр»).
+    """
+    # прежний split каждой строки (строк вне прежнего каталога нет: каталог тот же)
+    old = previous.set_index(["user_id", "anime_id"])["split"]
+    keys = pd.MultiIndex.from_frame(table[["user_id", "anime_id"]])
+    old_split = old.reindex(keys).to_numpy()
+    old_split = pd.Series(old_split, index=table.index)
+
+    # train остаётся train, у val/test всё сначала input
+    group = table["user_id"].map(groups)
+    split = pd.Series("train", index=table.index)
+    is_eval = group.isin(["val", "test"])
+    split[is_eval] = group[is_eval] + "_input"
+
+    # прежний target остаётся target, если строка позитивна под новой меткой
+    was_target = old_split.isin(TARGET_SPLITS)
+    stays_target = was_target & table["is_positive"]
+    split[stays_target] = group[stays_target] + "_target"
+    return move_target_holes(table, split, sequels)
+
+
 def drop_unusable_users(table: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Убирает val/test-пользователей без input- или target-позитива в каталоге.
 

@@ -31,14 +31,33 @@
 .results img, .results .results__ph { flex: none; width: 36px; height: 51px; border-radius: 6px; object-fit: cover; background: var(--bg); }
 .results small { display: block; color: var(--muted); font-size: var(--t-label); }
 
-.chips { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
-.chips:empty { display: none; }
-.chips .pill { max-width: 100%; padding-right: var(--s-1); }
-.chips .pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-remove { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 999px;
+/* ---------- импорт с Shikimori */
+.sources { display: grid; gap: var(--s-5); }
+.import label { color: var(--muted); font-size: var(--t-label); }
+.import__row { display: flex; gap: var(--s-2); }
+.import__row input { flex: 1; min-width: 0; }
+.import__row .btn { flex: none; height: var(--btn-h); }
+
+/* ---------- мой список: вкладки по статусам и строки со статусом, оценкой и избранным */
+.list-head { display: grid; gap: var(--s-3); }
+.list-tabs { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.list-tabs .tab { height: 30px; padding: 0 var(--s-3); font-size: var(--t-label); }
+.list-tabs .tab[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.entries { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 360px; overflow-y: auto; }
+.entries:empty { display: none; }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 32px 32px; align-items: center; gap: var(--s-2);
+  padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); }
+.entry:hover { background: color-mix(in oklab, var(--ink) 5%, var(--surface)); }
+.entry__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-small); }
+.entry.is-outside .entry__title { color: var(--muted); }
+.entry select { height: 32px; padding: 0 var(--s-2); border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--bg); color: var(--ink); font: 400 var(--t-label)/1 var(--font-text); }
+.entry__score { width: 56px; }
+.entry__icon { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px;
   background: none; color: var(--muted); font: 400 16px/1 var(--font-text); cursor: pointer;
   transition: background-color var(--m-in, 140ms) var(--m-ease, ease), color var(--m-in, 140ms) var(--m-ease, ease); }
-.chip-remove:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
+.entry__icon:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
+.entry__favourite[aria-pressed="true"] { color: var(--accent); }
 
 /* ---------- лента */
 .feed-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-bottom: var(--s-5); }
@@ -62,8 +81,8 @@
 .feed-card__meta { margin: 0; font-size: var(--t-label); line-height: 1.4; color: var(--muted); }
 .feed-card__reason { display: flex; gap: var(--s-2); margin: 0; font-size: var(--t-small); line-height: 1.45; color: var(--ink); }
 .feed-card__reason::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 999px; background: var(--accent); }
-.feed-card__actions { display: flex; gap: var(--s-2); margin-top: auto; padding-top: var(--s-3); }
-.feed-card__actions .btn { flex: 1; padding: 0 var(--s-3); }
+.feed-card__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); margin-top: auto; padding-top: var(--s-3); }
+.feed-card__actions .btn { padding: 0 var(--s-2); }
 
 /* пока лента обновляется, старые карточки чуть приглушены, а не пропадают */
 .feed[aria-busy="true"] { opacity: .55; transition: opacity var(--m-out, 200ms) var(--m-ease, ease); }
@@ -72,5 +91,6 @@
   .app { padding-top: calc(var(--nav) + var(--s-6)); }
   .feed { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .feed-card__body { padding: var(--s-3); }
-  .feed-card__actions { flex-direction: column; }
+  .entry { grid-template-columns: minmax(0, 1fr) auto 32px 32px; }
+  .entry__title { grid-column: 1 / -1; }
 }

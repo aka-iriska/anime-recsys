@@ -31,6 +31,12 @@ training = { workspace = true }
 line-length = 120
 extend-exclude = ["notebooks"]
 
+[tool.ruff.lint]
+# правила flake8 (pycodestyle E/W, pyflakes F) и порядок импортов (isort I);
+# длину строки проверяет pylint (max-line-length), здесь line-length - только ширина переноса импортов
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["core", "serving", "training"]
 

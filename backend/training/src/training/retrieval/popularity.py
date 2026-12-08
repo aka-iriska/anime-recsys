@@ -20,8 +20,12 @@ def item_popularity(completed: pd.DataFrame) -> pd.Series:
     :param completed: Строки досмотренного (user_id, anime_id).
     :returns: Series с индексом anime_id; аниме без зрителей в результат не входят.
     """
+    # сколько разных пользователей досмотрели каждое аниме
     viewers = completed.groupby("anime_id")["user_id"].nunique()
-    return np.log1p(viewers).rename("popularity")
+
+    # log(1 + n): разница между 1 и 10 зрителями важнее, чем между 1000 и 1010
+    values = np.log1p(viewers.to_numpy())
+    return pd.Series(values, index=viewers.index, name="popularity")
 
 
 def popularity_scores(table: pd.DataFrame) -> pd.Series:
@@ -43,8 +47,8 @@ def make_random_ranker(seed: int = SEED) -> Ranker:
     # каждый вызов ranker даёт новую перестановку, но весь прогон воспроизводим по seed
     rng = np.random.default_rng(seed)
 
-    def ranker(user_id: int, candidates: np.ndarray) -> np.ndarray:
-        # user_id не используется: случайный порядок не зависит от пользователя.
+    def ranker(_user_id: int, candidates: np.ndarray) -> np.ndarray:
+        # _user_id не используется: случайный порядок не зависит от пользователя.
         # permutation возвращает те же аниме, но в случайном порядке.
         return rng.permutation(candidates)
 
@@ -53,7 +57,7 @@ def make_random_ranker(seed: int = SEED) -> Ranker:
 
 def make_popularity_ranker(scores: pd.Series) -> Ranker:
     """Ранжер по популярности: одинаков для всех пользователей."""
-    def ranker(user_id: int, candidates: np.ndarray) -> np.ndarray:
+    def ranker(_user_id: int, candidates: np.ndarray) -> np.ndarray:
         # Популярность каждого кандидата.
         # Аниме, которого нет в scores (никто из train его не досмотрел), получает 0 вместо пропуска.
         values = scores.reindex(candidates).fillna(0).to_numpy()

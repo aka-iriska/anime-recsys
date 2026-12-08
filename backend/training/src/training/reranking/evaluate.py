@@ -9,7 +9,7 @@ import pandas as pd
 from core import logs
 from core.catalog import franchise
 from core.settings import EVALUATION, RERANK
-from serving.rerank import allowed_by_prequel, rerank
+from serving.rerank import Candidates, FeedRules, allowed_by_prequel, rerank
 from training.evaluation import protocol, stats
 from training.interactions import store
 from training.ranking import model as rk
@@ -54,15 +54,15 @@ class Criterion:
     ndcg_min: float
     coverage_min: float
 
-    def met(self, ndcg: float, coverage: float) -> bool:
+    def met(self, ndcg: float, feed_coverage: float) -> bool:
         """Выполнен ли критерий для ленты с такими точностью и покрытием.
 
         :param ndcg: Средний ndcg@10.
-        :param coverage: coverage@10.
+        :param feed_coverage: coverage@10.
         :returns: True, если оба порога пройдены.
         """
         accurate = ndcg >= self.ndcg_min
-        diverse = coverage >= self.coverage_min
+        diverse = feed_coverage >= self.coverage_min
         return accurate and diverse
 
 
@@ -163,6 +163,8 @@ def build_feeds(scored: pd.DataFrame, context: RerankContext, max_per_franchise:
     :param require_prequel: Применять ли правило «сначала приквел».
     :returns: {user_id: anime_id ленты по порядку}.
     """
+    rules = FeedRules(franchise_of=context.franchise_of, prequels=context.prequels, max_per_franchise=max_per_franchise,
+                      popularity_weight=popularity_weight, require_prequel=require_prequel)
     feeds = {}
     for user_id, rows in scored.groupby("user_id"):
         # кандидаты пользователя, их баллы и популярность
@@ -172,11 +174,8 @@ def build_feeds(scored: pd.DataFrame, context: RerankContext, max_per_franchise:
         completed = context.completed.get(user_id, set())
 
         # лента по правилам
-        feeds[int(user_id)] = rerank(
-            anime_ids, scores, item_popularity, context.franchise_of, completed, context.prequels,
-            k=K, max_per_franchise=max_per_franchise, popularity_weight=popularity_weight,
-            require_prequel=require_prequel,
-        )
+        candidates = Candidates(anime_ids, scores, item_popularity)
+        feeds[int(user_id)] = rerank(candidates, completed, rules, k=K)
     return feeds
 
 

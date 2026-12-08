@@ -9,8 +9,8 @@ DATA = ROOT / "data"
 RAW = DATA / "raw"
 PROCESSED = DATA / "processed"
 SOURCE = PROCESSED / "shikimori_v1"  # нормализованные таблицы Shikimori
-INTERACTIONS = PROCESSED / "interactions_v2"  # протокол оценки: каталог и разбиение пользователей
-RANKING_DATA = PROCESSED / "ranking_v2"  # кандидаты для обучения ранжирования
+INTERACTIONS = PROCESSED / "interactions_v3"  # протокол оценки: каталог и разбиение пользователей
+RANKING_DATA = PROCESSED / "ranking_v3"  # кандидаты для обучения ранжирования
 POSTERS = DATA / "posters" / "posters.csv"  # ссылки на постеры (shikimori-parse, examples/parse_posters.py)
 MODELS = Path(os.environ.get("RECSYS_MODELS", ROOT / "models"))  # артефакты итоговых моделей для выдачи
 

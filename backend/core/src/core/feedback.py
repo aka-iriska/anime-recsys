@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+
+import pandas as pd
+
+from core.settings import FEEDBACK
+
+# статусы записи списка на Shikimori
+WATCHING = "watching"
+PLANNED = "planned"
+COMPLETED = "completed"
+ON_HOLD = "on_hold"
+DROPPED = "dropped"
+REWATCHING = "rewatching"
+STATUSES = (WATCHING, PLANNED, COMPLETED, ON_HOLD, DROPPED, REWATCHING)
+
+# досмотренное: пересматриваемое пользователь тоже уже досмотрел
+FINISHED = (COMPLETED, REWATCHING)
+
+
+@dataclass(frozen=True)
+class ListEntry:
+    """Одна запись списка пользователя.
+
+    :cvar anime_id: Аниме.
+    :cvar status: Один из STATUSES.
+    :cvar score: Оценка 1-10; 0 - оценки нет (не «не понравилось»).
+    :cvar favourite: Аниме в избранном.
+    """
+
+    anime_id: int
+    status: str
+    score: int = 0
+    favourite: bool = False
+
+
+@dataclass(frozen=True)
+class UserSignals:
+    """Список пользователя, разложенный по политике меток.
+
+    :cvar positives: anime_id позитивов по порядку записей: по ним строятся вектор и признаки.
+    :cvar negatives: anime_id явных негативов: похожее на них лента понижает.
+    :cvar seen: anime_id всех записей: их лента не показывает.
+    :cvar favourites: anime_id избранного.
+    """
+
+    positives: list[int]
+    negatives: list[int]
+    seen: set[int]
+    favourites: list[int]
+
+
+def is_low_score(score: int) -> bool:
+    """Оценка низкая: поставлена и не выше FEEDBACK.low_score.
+
+    :param score: Оценка 0-10.
+    :returns: True для 1..FEEDBACK.low_score.
+    """
+    return 0 < score <= FEEDBACK.low_score
+
+
+def is_negative(entry: ListEntry) -> bool:
+    """Явный негатив: брошено или низкая оценка при любом статусе.
+
+    :param entry: Запись списка.
+    :returns: True, если запись говорит «не понравилось».
+    """
+    return entry.status == DROPPED or is_low_score(entry.score)
+
+
+def is_positive(entry: ListEntry) -> bool:
+    """Позитив: досмотрено без низкой оценки (0 или выше FEEDBACK.low_score).
+
+    :param entry: Запись списка.
+    :returns: True, если запись говорит «понравилось».
+    """
+    return entry.status in FINISHED and not is_low_score(entry.score)
+
+
+def liked_mask(status: pd.Series, score: pd.Series) -> pd.Series:
+    """Позитив для каждой строки таблицы - то же правило, что is_positive, для обучения.
+
+    :param status: Статус каждой строки.
+    :param score: Оценка 0-10 каждой строки.
+    :returns: Булева маска той же длины.
+    """
+    finished = status.isin(FINISHED)
+    low = (score > 0) & (score <= FEEDBACK.low_score)
+    return finished & ~low
+
+
+def disliked_mask(status: pd.Series, score: pd.Series) -> pd.Series:
+    """Явный негатив для каждой строки таблицы - то же правило, что is_negative.
+
+    :param status: Статус каждой строки.
+    :param score: Оценка 0-10 каждой строки.
+    :returns: Булева маска той же длины.
+    """
+    dropped = status.eq(DROPPED)
+    low = (score > 0) & (score <= FEEDBACK.low_score)
+    return dropped | low
+
+
+def below_mean_mask(user_id: pd.Series, score: pd.Series, margin: float = 0.0) -> pd.Series:
+    """Негатив по шкале пользователя: оценка ниже его средней оценки больше чем на margin.
+
+    Средняя считается по явным оценкам (не 0) переданных строк, поэтому передавать нужно только
+    строки, известные модели. Если явных оценок меньше FEEDBACK.min_explicit_for_mean, шкала
+    неизвестна, и негатив - оценка от 1 до FEEDBACK.low_score.
+
+    :param user_id: Пользователь каждой строки.
+    :param score: Оценка 0-10 каждой строки.
+    :param margin: Насколько ниже средней должна быть оценка.
+    :returns: Булева маска той же длины.
+    """
+    # средняя и число явных оценок пользователя
+    explicit = score.where(score > 0)
+    user_mean = explicit.groupby(user_id).transform("mean")
+    user_n = explicit.groupby(user_id).transform("count")
+    known_scale = user_n >= FEEDBACK.min_explicit_for_mean
+
+    # шкала известна - сравниваем со средней, иначе - с абсолютным порогом
+    relative = explicit < user_mean - margin
+    absolute = (score > 0) & (score <= FEEDBACK.low_score)
+    return (known_scale & relative) | (~known_scale & absolute)
+
+
+def split_entries(entries: Iterable[ListEntry]) -> UserSignals:
+    """Раскладывает список на позитивы, негативы, просмотренное и избранное.
+
+    Смотрю, в планах и отложено - не позитив и не негатив: такие аниме только не показываем.
+    Если аниме встречается дважды, действует последняя запись.
+
+    :param entries: Записи списка.
+    :returns: UserSignals.
+    """
+    # последняя запись по каждому аниме
+    latest = {}
+    for entry in entries:
+        latest.pop(entry.anime_id, None)
+        latest[entry.anime_id] = entry
+    unique = list(latest.values())
+
+    # раскладываем по политике меток
+    positives = [e.anime_id for e in unique if is_positive(e)]
+    negatives = [e.anime_id for e in unique if is_negative(e)]
+    favourites = [e.anime_id for e in unique if e.favourite]
+    seen = set(latest)
+    return UserSignals(positives=positives, negatives=negatives, seen=seen, favourites=favourites)

@@ -18,6 +18,8 @@ from training.interactions.split import (
     VISIBLE_SPLITS,
     assign_user_groups,
     drop_unusable_users,
+    groups_from,
+    inherit_split,
     split_rows,
 )
 
@@ -167,6 +169,76 @@ def write_outputs(table: pd.DataFrame, catalog: set[int], summary: dict[str, int
         handle.write("\n")
 
 
+def load_previous() -> pd.DataFrame | None:
+    """Таблица версии протокола PROTOCOL.inherit_split_from; None, если разбиваем заново.
+
+    :returns: DataFrame с user_id, anime_id, split или None.
+    """
+    if PROTOCOL.inherit_split_from is None:
+        return None
+    path = config.PROCESSED / PROTOCOL.inherit_split_from / "interactions.csv"
+    return pd.read_csv(path, usecols=["user_id", "anime_id", "split"])
+
+
+def choose_groups(table: pd.DataFrame, previous: pd.DataFrame | None) -> tuple[pd.DataFrame, pd.Series]:
+    """Группы пользователей: новое случайное разбиение или прежнее.
+
+    При наследовании остаются только пользователи прежней версии: убранные там val/test-пользователи
+    не должны вернуться в train, иначе изменится каталог.
+
+    :param table: Таблица с user_id и is_positive.
+    :param previous: Результат load_previous.
+    :returns: (таблица, группы с индексом user_id).
+    """
+    if previous is None:
+        return table, assign_user_groups(table)
+    groups = groups_from(previous)
+    known = table["user_id"].isin(groups.index)
+    return table[known].copy(), groups
+
+
+def check_same_catalog(catalog: set[int]) -> None:
+    """При наследовании проверяет, что каталог совпал с каталогом прежней версии.
+
+    :param catalog: Множество anime_id нового каталога.
+    """
+    if PROTOCOL.inherit_split_from is None:
+        return
+    path = config.PROCESSED / PROTOCOL.inherit_split_from / "catalog.csv"
+    previous_catalog = set(pd.read_csv(path)["anime_id"])
+    require(catalog == previous_catalog, "Catalog differs from the inherited protocol version")
+
+
+def assign_splits(table: pd.DataFrame, groups: pd.Series, previous: pd.DataFrame | None,
+                  sequels: dict[int, set[int]]) -> tuple[pd.Series, int]:
+    """split каждой строки: новый выбор target или наследование прежнего.
+
+    :param table: Таблица после ограничения каталогом.
+    :param groups: Результат choose_groups.
+    :param previous: Результат load_previous.
+    :param sequels: Результат franchise.load_sequels.
+    :returns: (split, число target, перенесённых в input из-за «дыр»; 0 без наследования).
+    """
+    if previous is None:
+        return split_rows(table, groups, sequels), 0
+    return inherit_split(table, previous, groups, sequels)
+
+
+def eval_users_below_min(table: pd.DataFrame) -> int:
+    """Сколько val/test-пользователей имеют меньше PROTOCOL.min_positives_per_user позитивов.
+
+    При наследовании такие пользователи остаются: группы выбирались по прежней метке.
+
+    :param table: Итоговая таблица.
+    :returns: Число пользователей.
+    """
+    is_eval = table["split"] != "train"
+    positives = table[is_eval & table["is_positive"]].groupby("user_id").size()
+    eval_users = table.loc[is_eval, "user_id"].unique()
+    positives = positives.reindex(eval_users, fill_value=0)
+    return int((positives < PROTOCOL.min_positives_per_user).sum())
+
+
 def main() -> None:
     """Собирает config.INTERACTIONS: типы и флаги, разбиение, каталог по train, проверки.
 
@@ -183,14 +255,16 @@ def main() -> None:
     kind_ids = set(anime.loc[is_kept_kind, "anime_id"])
     kept_rates = restrict_to_catalog(rates, kind_ids)
     table = mark_positives(kept_rates)
-    groups = assign_user_groups(table)
+    previous = load_previous()
+    table, groups = choose_groups(table, previous)
 
     # 2. каталог только по train-пользователям и ограничение каталогом - до выбора target,
     # чтобы правило «без дыр» у val/test судило по тем же аниме, что у train-частей ranking
     train_rows = table[table["user_id"].map(groups) == "train"]
     catalog = build_catalog(anime, train_rows)
+    check_same_catalog(catalog)
     table = restrict_to_catalog(table, catalog)
-    table["split"] = split_rows(table, groups, sequels)
+    table["split"], moved_targets = assign_splits(table, groups, previous, sequels)
     logs.counts(logger, "строки по частям разбиения", table["split"])
     table, dropped_users = drop_unusable_users(table)
     logs.table(logger, "таблица взаимодействий после ограничения каталогом", table)
@@ -201,6 +275,8 @@ def main() -> None:
 
     summary = check_protocol(table, catalog, sequels)
     summary["dropped_eval_users"] = dropped_users
+    summary["targets_moved_for_holes"] = moved_targets
+    summary["eval_users_below_min_positives"] = eval_users_below_min(table)
     config.INTERACTIONS.mkdir(parents=True)
     write_outputs(table, catalog, summary)
     summary_text = json.dumps(summary, ensure_ascii=False, indent=2)
