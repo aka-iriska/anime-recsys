@@ -68,7 +68,7 @@ class AnimeDirectory:
     def __init__(self, anime: pd.DataFrame, popularity: pd.Series):
         """Строит карточки и строки для поиска.
 
-        :param anime: Справочник из models/als_v0/anime.csv (anime_id, name, russian, kind,
+        :param anime: Справочник из models/retrieval_v0/anime.csv (anime_id, name, russian, kind,
             aired_on, episodes, genres, poster_url, poster_main_url).
         :param popularity: anime_id → популярность (для порядка результатов поиска).
         """

@@ -63,3 +63,12 @@ def test_below_mean_uses_user_scale():
 
     # пользователь 3: две оценки, шкала неизвестна - негатив только оценка 1-4
     assert mask[10:] == [True, False]
+
+
+def test_split_entries_marks_below_user_mean():
+    """В сигналах отдельно лежат оценки ниже средней пользователя: при известной шкале это и 6 из 10."""
+    scores = [10, 10, 9, 9, 6, 0]
+    entries = [ListEntry(anime_id, "completed", score) for anime_id, score in zip(range(1, 7), scores)]
+    signals = split_entries(entries)
+    assert signals.below_mean == [5]
+    assert 5 in signals.positives

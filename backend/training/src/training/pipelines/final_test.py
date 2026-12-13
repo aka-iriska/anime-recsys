@@ -13,14 +13,16 @@ from training.interactions.matrix import build_histories, build_train_matrix
 from training.ranking import dataset as rd
 from training.ranking import model as rk
 from training.reranking import evaluate as rerank_eval
-from training.retrieval import als, popularity
+from training.retrieval import popularity
+from training.retrieval.final import fit_retrieval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
 
 GROUP = "test"
 K = RERANK.feed_length  # длина ленты
-STAGES = ["популярность", "iALS", "CatBoost", "CatBoost + re-ranking"]
+STAGES = ["популярность", "retrieval", "CatBoost", "CatBoost + re-ranking"]  # retrieval - RETRIEVAL.model
+EMPTY = np.array([], dtype=int)
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,7 @@ def top_k(rankings: dict[int, np.ndarray]) -> dict[int, np.ndarray]:
 
 
 def retrieval_stage(ranker: protocol.Ranker, context: rerank_eval.RerankContext) -> StageResult:
-    """Лента модели retrieval по всему каталогу (без ranking): популярность или iALS.
+    """Лента модели retrieval по всему каталогу (без ranking): популярность, iALS или EASE.
 
     :param ranker: Функция ranker(user_id, candidates).
     :param context: rerank_eval.load_context("test").
@@ -62,8 +64,28 @@ def retrieval_stage(ranker: protocol.Ranker, context: rerank_eval.RerankContext)
     return StageResult(per_user=per_user.sort_index(), summary=summary)
 
 
+def retrieval_ranker(context: rerank_eval.RerankContext) -> protocol.Ranker:
+    """Ранжер итогового retrieval (RETRIEVAL.model), обученного на train: те же баллы, что в выдаче.
+
+    :param context: rerank_eval.load_context("test").
+    :returns: Функция ranker(user_id, candidates).
+    """
+    retrieval, item_ids = fit_retrieval(context.table, context.catalog, everyone=False)
+
+    # позитивы и оценки ниже средней из input пользователя - номерами аниме
+    histories = build_histories(context.table, GROUP, item_ids)
+    below_mean = rd.input_negatives(context.table, GROUP, item_ids)
+
+    def score_user(user_id: int) -> np.ndarray:
+        positives = histories.get(user_id, EMPTY).tolist()
+        below = below_mean.get(user_id, EMPTY).tolist()
+        return retrieval.scores(positives, below)
+
+    return protocol.make_score_ranker(score_user, item_ids)
+
+
 def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, StageResult]:
-    """CatBoost на 100 кандидатах iALS и он же с правилами ленты.
+    """CatBoost на 100 кандидатах retrieval и он же с правилами ленты.
 
     CatBoost обучается на train-кандидатах (как на val), признаки test-кандидатов считаются
     по их input-истории.
@@ -77,10 +99,11 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
     train_pool = rk.make_pool(train, columns)
     model = rk.train_ranker(train_pool)
 
-    # кандидаты iALS для test-пользователей и их признаки
+    # кандидаты retrieval для test-пользователей и их признаки
     inputs = rk.load_ranking_inputs()
     matrix, _, item_ids = build_train_matrix(inputs.table, context.catalog)
-    candidates, _ = rd.build_eval_candidates(inputs.table, matrix, item_ids, GROUP)
+    fit_fold = rd.make_fitter(RETRIEVAL.model, inputs.table, matrix, item_ids)
+    candidates, _ = rd.build_eval_candidates(inputs.table, fit_fold, item_ids, GROUP)
     features = rk.assemble_features(candidates, inputs.table, item_ids, inputs.users, GROUP)
     scored = rk.score_split(model, features, columns, GROUP)
 
@@ -95,26 +118,22 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
 
 
 def evaluate_stages() -> dict[str, StageResult]:
-    """Все стадии пайплайна на test-пользователях: популярность, iALS, CatBoost, re-ranking.
+    """Все стадии пайплайна на test-пользователях: популярность, retrieval, CatBoost, re-ranking.
 
     :returns: {название стадии: StageResult} в порядке STAGES.
     """
     context = rerank_eval.load_context(GROUP)
 
-    # retrieval: популярность и iALS по train-пользователям
+    # retrieval: популярность и итоговая модель по train-пользователям
     scores = popularity.popularity_scores(context.table)
     popularity_ranker = popularity.make_popularity_ranker(scores)
-    matrix, _, item_ids = build_train_matrix(context.table, context.catalog)
-    histories = build_histories(context.table, GROUP, item_ids)
-    confidence = als.build_confidence_matrix(matrix)
-    als_model = als.fit_als(confidence, RETRIEVAL.factors)
-    als_ranker = als.make_als_ranker(als_model, item_ids, histories)
+    model_ranker = retrieval_ranker(context)
 
     # ranking и re-ranking
     catboost, reranked = ranking_stages(context)
     return {
         "популярность": retrieval_stage(popularity_ranker, context),
-        "iALS": retrieval_stage(als_ranker, context),
+        "retrieval": retrieval_stage(model_ranker, context),
         "CatBoost": catboost,
         "CatBoost + re-ranking": reranked,
     }

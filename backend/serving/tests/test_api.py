@@ -2,10 +2,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from serving import shikimori
-from serving.artifacts import ALS_ARTIFACTS, RANKER_ARTIFACTS, RERANK_ARTIFACTS
+from serving.artifacts import RANKER_ARTIFACTS, RERANK_ARTIFACTS, RETRIEVAL_ARTIFACTS
 
 # тесты API работают на настоящих артефактах: без export_models их пропускаем
-ARTIFACTS = [ALS_ARTIFACTS / "item_factors.npy", RANKER_ARTIFACTS / "ranker.cbm", RERANK_ARTIFACTS / "settings.json"]
+ARTIFACTS = [RETRIEVAL_ARTIFACTS / "retrieval.json", RANKER_ARTIFACTS / "ranker.cbm", RERANK_ARTIFACTS / "settings.json"]
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in ARTIFACTS), reason="нет models/: uv run python -m training.pipelines.export_models")
 
 HISTORY = [1, 205, 30, 47, 43]  # Cowboy Bebop, Samurai Champloo, Evangelion, Akira, Ghost in the Shell
@@ -86,7 +86,7 @@ def test_search_prefers_title_start(client):
 def test_info_has_manifests(client):
     """/info отдаёт manifest каждой папки артефактов и настройки ленты."""
     body = client.get("/info").json()
-    assert set(body["artifacts"]) == {"als_v0", "ranker_v0", "rerank_v0"}
+    assert set(body["artifacts"]) == {"retrieval_v0", "ranker_v0", "rerank_v0"}
     assert body["rerank"]["feed_length"] == 10
 
 

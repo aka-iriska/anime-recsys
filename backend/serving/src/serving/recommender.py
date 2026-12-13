@@ -13,25 +13,24 @@ from core.catalog import anime as anime_catalog
 from core.catalog import pairs
 from core.settings import FEEDBACK, RETRIEVAL
 from serving.artifacts import (
-    ALS_ARTIFACTS,
     RANKER_ARTIFACTS,
     RERANK_ARTIFACTS,
-    AlsParams,
+    RETRIEVAL_ARTIFACTS,
     RankerArtifacts,
     RerankRules,
-    load_als,
     load_manifest,
     load_ranker,
     load_rerank,
 )
 from serving.directory import AnimeCard, AnimeDirectory
 from serving.rerank import Candidates, FeedRules, rerank
+from serving.retrieval import Retrieval, load_retrieval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
 
 USER = 0  # у запроса один пользователь; признаки пары считаются по таблицам с user_id
-PERSONAL = "personal"  # лента по истории: iALS → CatBoost → правила
+PERSONAL = "personal"  # лента по истории: retrieval (iALS или EASE) → CatBoost → правила
 POPULAR = "popular"  # истории в каталоге нет: популярное с правилами ленты
 
 
@@ -68,34 +67,26 @@ class Feed:
 class Recommender:
     """Лента по истории пользователя из готовых артефактов, без обучения.
 
-    Три стадии, как в офлайн-оценке (E09): iALS отбирает RETRIEVAL.n_candidates кандидатов,
-    CatBoost переставляет их по признакам пары (считаются только по истории из запроса),
-    правила ленты убирают продолжения без приквела, повторы франшиз и сдвигают ленту от
-    самых популярных аниме. Библиотеки implicit и кода обучения в выдаче нет.
+    Три стадии, как в офлайн-оценке (E09, E16): retrieval (iALS или EASE с априором MAL) отбирает
+    RETRIEVAL.n_candidates кандидатов, CatBoost переставляет их по признакам пары (считаются только
+    по истории из запроса), правила ленты убирают продолжения без приквела, повторы франшиз и
+    сдвигают ленту от самых популярных аниме. Библиотек и кода обучения в выдаче нет.
     """
 
-    def __init__(self, item_factors: np.ndarray, item_ids: np.ndarray, anime: pd.DataFrame, params: AlsParams,
+    def __init__(self, retrieval: Retrieval, item_ids: np.ndarray, anime: pd.DataFrame,
                  ranker: RankerArtifacts, rules: RerankRules, manifests: dict[str, dict] | None = None):
         """Готовит модели к выдаче.
 
-        :param item_factors: Векторы аниме iALS, форма (n_items, factors).
-        :param item_ids: anime_id в порядке строк item_factors (по возрастанию).
-        :param anime: Справочник аниме (models/als_v0/anime.csv).
-        :param params: Параметры iALS (alpha, regularization).
+        :param retrieval: Стадия 1 (serving.retrieval: AlsRetrieval или EaseRetrieval).
+        :param item_ids: anime_id в порядке номеров аниме retrieval (по возрастанию).
+        :param anime: Справочник аниме (models/retrieval_v0/anime.csv).
         :param ranker: CatBoost и данные для его признаков (load_ranker).
         :param rules: Данные и настройки правил ленты (load_rerank).
         :param manifests: Сводки сборки артефактов по именам папок - для /info.
         """
-        # retrieval: векторы аниме и общая часть системы уравнений YᵀY
-        self.item_factors = item_factors.astype(np.float64)
+        self.retrieval = retrieval
         self.item_ids = item_ids
-        self.params = params
-        self.yty = self.item_factors.T @ self.item_factors
         self.column_of = {int(a): i for i, a in enumerate(item_ids)}
-
-        # единичные векторы аниме - для причины «похоже на …» (косинусная близость)
-        norms = np.linalg.norm(self.item_factors, axis=1, keepdims=True)
-        self.unit_factors = self.item_factors / np.where(norms > 0, norms, 1.0)
 
         # ranking и правила ленты
         self.ranker = ranker
@@ -111,24 +102,24 @@ class Recommender:
 
         # сила понижения за близость к негативам; меняется только для сравнения вариантов
         self.negative_weight = FEEDBACK.negative_weight
-        logs.matrix(logger, "векторы аниме", self.item_factors)
-        logger.debug("CatBoost: %d признаков; правила: %s", len(ranker.columns), rules.settings)
+        logger.debug("retrieval: %s; CatBoost: %d признаков; правила: %s", retrieval.name, len(ranker.columns),
+                     rules.settings)
 
     @classmethod
-    def load(cls, als_path: Path = ALS_ARTIFACTS, ranker_path: Path = RANKER_ARTIFACTS,
+    def load(cls, retrieval_path: Path = RETRIEVAL_ARTIFACTS, ranker_path: Path = RANKER_ARTIFACTS,
              rerank_path: Path = RERANK_ARTIFACTS) -> Recommender:
         """Загружает артефакты, сохранённые pipelines.export_models.
 
-        :param als_path: Папка iALS и справочника аниме.
+        :param retrieval_path: Папка retrieval и справочника аниме.
         :param ranker_path: Папка CatBoost.
         :param rerank_path: Папка правил ленты.
         :returns: Готовый Recommender.
         """
-        item_factors, item_ids, anime, params = load_als(als_path)
+        retrieval, item_ids, anime = load_retrieval(retrieval_path)
         ranker = load_ranker(ranker_path)
         rules = load_rerank(rerank_path)
-        manifests = {path.name: load_manifest(path) for path in (als_path, ranker_path, rerank_path)}
-        return cls(item_factors, item_ids, anime, params, ranker, rules, manifests)
+        manifests = {path.name: load_manifest(path) for path in (retrieval_path, ranker_path, rerank_path)}
+        return cls(retrieval, item_ids, anime, ranker, rules, manifests)
 
     def catalog_history(self, history: Iterable[int]) -> list[int]:
         """Аниме истории, которые есть в каталоге, без повторов и в исходном порядке.
@@ -143,37 +134,24 @@ class Recommender:
                 result.append(anime_id)
         return result
 
-    def user_vector(self, history_ids: list[int]) -> np.ndarray:
-        """Вектор пользователя по истории: один шаг iALS при фиксированных векторах аниме.
+    def retrieve(self, history_ids: list[int], banned: set[int], below_mean: Iterable[int] = ()) -> pd.DataFrame:
+        """Стадия 1: RETRIEVAL.n_candidates лучших кандидатов retrieval (как при обучении CatBoost).
 
-        Решаем (YᵀY + (c − 1)·Y_hᵀY_h + λI)·x = c·Σ y_h, где c = alpha (уверенность
-        просмотра, как в implicit), h - аниме из истории.
-
-        :param history_ids: anime_id досмотренного из каталога (catalog_history).
-        :returns: Вектор формы (factors,); нулевой, если история пуста.
-        """
-        k = self.item_factors.shape[1]
-        if not history_ids:
-            return np.zeros(k)
-        columns = [self.column_of[a] for a in history_ids]
-        watched = self.item_factors[columns]
-        c = self.params.alpha
-        identity = np.eye(k)
-        a = self.yty + (c - 1) * watched.T @ watched + self.params.regularization * identity
-        b = c * watched.sum(axis=0)
-        return np.linalg.solve(a, b)
-
-    def retrieve(self, history_ids: list[int], banned: set[int]) -> pd.DataFrame:
-        """Стадия 1: RETRIEVAL.n_candidates лучших кандидатов iALS (как при обучении CatBoost).
-
-        :param history_ids: anime_id досмотренного из каталога.
+        :param history_ids: anime_id позитивов из каталога (catalog_history).
         :param banned: anime_id, которые нельзя рекомендовать (история и исключения).
+        :param below_mean: anime_id с оценкой ниже средней пользователя: для retrieval это не позитивы,
+            EASE отталкивает похожее на них (как при обучении, правило E12).
         :returns: DataFrame с колонками user_id, anime_id, retrieval_score, retrieval_rank
             (1 - лучший), по убыванию балла.
         """
+        # позитивы и оценённое ниже средней - номерами аниме
+        positives = [self.column_of[a] for a in history_ids]
+        below_ids = self.catalog_history(below_mean)
+        below = [self.column_of[a] for a in below_ids]
+
         # баллы всех аниме каталога
-        vector = self.user_vector(history_ids)
-        scores = self.item_factors @ vector
+        scores = self.retrieval.scores(positives, below)
+        scores = np.array(scores, dtype=np.float64)
 
         # знакомое пользователю не рекомендуем
         banned_columns = [self.column_of[a] for a in banned if a in self.column_of]
@@ -189,7 +167,7 @@ class Recommender:
             "retrieval_score": scores[top],
             "retrieval_rank": np.arange(1, n + 1),
         })
-        logs.table(logger, "кандидаты iALS", candidates)
+        logs.table(logger, f"кандидаты {self.retrieval.name}", candidates)
         return candidates
 
     def features(self, candidates: pd.DataFrame, history_ids: list[int], favourites: Iterable[int] = ()) -> pd.DataFrame:
@@ -231,8 +209,8 @@ class Recommender:
     def explain(self, anime_id: int, history_ids: list[int]) -> tuple[str, int | None]:
         """Причина показа аниме: связь с историей или самое похожее досмотренное.
 
-        Порядок: продолжение досмотренного → прямая связь → та же франшиза → самое близкое
-        по векторам iALS аниме истории.
+        Порядок: продолжение досмотренного → прямая связь → та же франшиза → аниме истории, которое
+        retrieval считает самым близким (у EASE - с наибольшим весом к кандидату).
 
         :param anime_id: Аниме ленты.
         :param history_ids: anime_id досмотренного из каталога.
@@ -248,11 +226,11 @@ class Recommender:
                 if kind == link and source in history_set:
                     return template.format(self.title(source)), source
 
-        # иначе - самое похожее аниме истории по косинусу векторов iALS
+        # иначе - самое близкое аниме истории по retrieval
         columns = [self.column_of[a] for a in history_ids]
-        candidate = self.unit_factors[self.column_of[int(anime_id)]]
-        similarity = self.unit_factors[columns] @ candidate
-        closest = history_ids[int(np.argmax(similarity))]
+        candidate = self.column_of[int(anime_id)]
+        position = self.retrieval.closest_source(columns, candidate)
+        closest = history_ids[position]
         return f"Похоже на «{self.title(closest)}»", closest
 
     def title(self, anime_id: int) -> str:
@@ -267,8 +245,8 @@ class Recommender:
     def negative_penalty(self, anime_ids: np.ndarray, negatives: Iterable[int]) -> np.ndarray:
         """Понижение кандидатов за близость к негативам пользователя (брошено, низкая оценка).
 
-        Понижение = negative_weight × наибольший косинус вектора iALS кандидата с векторами
-        негативов; отрицательный косинус («непохоже») считается нулём.
+        Понижение = negative_weight × наибольшая близость кандидата к негативам по retrieval
+        (косинус векторов iALS или строк EASE); отрицательная («непохоже») считается нулём.
 
         :param anime_ids: anime_id кандидатов из каталога.
         :param negatives: anime_id негативов; аниме вне каталога не учитываются.
@@ -281,7 +259,7 @@ class Recommender:
         # косинус каждого кандидата с каждым негативом
         candidate_columns = [self.column_of[int(a)] for a in anime_ids]
         negative_columns = [self.column_of[a] for a in negative_ids]
-        similarity = self.unit_factors[candidate_columns] @ self.unit_factors[negative_columns].T
+        similarity = self.retrieval.similarity(candidate_columns, negative_columns)
 
         # близость к самому похожему негативу; «непохоже» не повышает кандидата
         closest = similarity.max(axis=1)
@@ -329,15 +307,16 @@ class Recommender:
         return Feed(items=items, strategy=POPULAR, history_used=0)
 
     def feed(self, history: Iterable[int], exclude: Iterable[int] = (), favourites: Iterable[int] = (),
-             k: int | None = None, negatives: Iterable[int] = ()) -> Feed:
-        """Лента пользователя: iALS → CatBoost → правила ленты.
+             k: int | None = None, negatives: Iterable[int] = (), below_mean: Iterable[int] = ()) -> Feed:
+        """Лента пользователя: retrieval → CatBoost → правила ленты.
 
-        :param history: anime_id позитивов (по ним строятся вектор и признаки пары).
+        :param history: anime_id позитивов (по ним строятся кандидаты и признаки пары).
         :param exclude: Ещё anime_id, которые нельзя показывать (смотрю, в планах, скрытые).
         :param favourites: anime_id избранного.
         :param k: Длина ленты; None - принятая длина из настроек правил (RERANK.feed_length).
         :param negatives: anime_id явных негативов (брошено, низкая оценка): их не показываем,
             похожее на них понижаем.
+        :param below_mean: anime_id с оценкой ниже средней пользователя (feedback.UserSignals.below_mean).
         :returns: Feed: позиции по порядку показа с причинами.
         """
         k = k or self.rules.settings.feed_length
@@ -350,8 +329,8 @@ class Recommender:
         if not history_ids:
             return self.popular_feed(banned, k, negatives=negatives)
 
-        # 1. retrieval: кандидаты iALS
-        candidates = self.retrieve(history_ids, banned)
+        # 1. retrieval: кандидаты iALS или EASE
+        candidates = self.retrieve(history_ids, banned, below_mean)
 
         # 2. ranking: признаки и балл CatBoost
         data = self.features(candidates, history_ids, favourites)

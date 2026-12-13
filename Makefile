@@ -24,14 +24,14 @@ data: mal ## сырые выгрузки -> таблицы shikimori_v1 -> пр�
 mal: ## архив MAL с Kaggle (backend/data/raw/mal_svanoo_2022-03-27/archive.zip) -> mal_v1, 50 тысяч пользователей
 	$(TRAIN).ingestion.mal
 
-ranking-data: ## датасет для CatBoost ranking_v4: 100 кандидатов iALS на пользователя, 5 частей
+ranking-data: ## датасет для CatBoost ranking_v5: 100 кандидатов EASE с априором MAL на пользователя, 5 частей, ~3 минуты
 	$(TRAIN).ranking.dataset
 
 # ---------- эксперименты на val (E01-E08)
 retrieval: ## сравнение retrieval: популярность, item-kNN, PureSVD, iALS (recall@100)
 	$(TRAIN).retrieval.als
 
-ranking: ## CatBoost на кандидатах iALS против порядка iALS (ndcg@10)
+ranking: ## CatBoost на кандидатах retrieval против их порядка (ndcg@10)
 	$(TRAIN).ranking.model
 
 rerank: ## правила ленты: сетка штрафа за популярность и лимита франшизы
@@ -45,7 +45,7 @@ simulate: ## симуляция обратной связи и A/B против 
 	$(TRAIN).simulation.feedback
 
 # ---------- выдача
-export: ## итоговые iALS и CatBoost и данные правил -> backend/models
+export: ## итоговые retrieval (EASE), CatBoost и данные правил -> backend/models, ~2 минуты
 	$(TRAIN).pipelines.export_models
 
 posters: ## ссылки на постеры каталога -> backend/data/posters (нужен PARSER=путь к shikimori-parse)

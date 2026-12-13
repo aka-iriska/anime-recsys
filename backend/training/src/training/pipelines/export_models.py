@@ -8,43 +8,23 @@ import pandas as pd
 
 from core import config, logs
 from core.catalog import anime, franchise, history
-from core.settings import PROTOCOL, RANKING, RERANK, RETRIEVAL, as_manifest
+from core.settings import EASE, PROTOCOL, RANKING, RERANK, RETRIEVAL, as_manifest
 from serving.artifacts import (
-    ALS_ARTIFACTS,
     RANKER_ARTIFACTS,
     RERANK_ARTIFACTS,
-    AlsParams,
+    RETRIEVAL_ARTIFACTS,
     RankerArtifacts,
-    save_als,
     save_ranker,
     save_rerank,
 )
+from serving.retrieval import save_retrieval
 from training.interactions import store
-from training.interactions.matrix import build_matrix
 from training.ranking import model as rk
-from training.retrieval import als
+from training.retrieval.final import fit_retrieval
 from training.retrieval.popularity import item_popularity
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
-
-
-def production_matrix(table: pd.DataFrame, catalog: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Матрица «пользователь × аниме» по ВСЕМ пользователям (train, val, test) для итоговой модели.
-
-    Для офлайн-оценки так делать нельзя (модель увидит спрятанные ответы), но итоговая модель
-    для выдачи должна учиться на всех данных. Поэтому её качество меряем не на ней, а по
-    протоколу в evaluation (E05).
-
-    :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param catalog: Массив anime_id каталога.
-    :returns: (matrix, item_ids): бинарная матрица позитивов формы (n_users, n_items) и
-        отсортированные anime_id столбцов.
-    """
-    positives = table[table["is_positive"]]
-    item_ids = np.sort(catalog)
-    matrix, _ = build_matrix(positives, item_ids)
-    return matrix, item_ids
 
 
 def load_posters(item_ids: np.ndarray) -> pd.DataFrame:
@@ -102,35 +82,33 @@ def anime_directory(item_ids: np.ndarray) -> pd.DataFrame:
     return directory
 
 
-def export_als(table: pd.DataFrame, catalog: np.ndarray, manifest: dict) -> np.ndarray:
-    """Обучает итоговый iALS на всех пользователях и сохраняет models/als_v0.
+def export_retrieval(table: pd.DataFrame, catalog: np.ndarray, manifest: dict) -> np.ndarray:
+    """Обучает итоговый retrieval (RETRIEVAL.model) на всех пользователях и сохраняет models/retrieval_v0.
+
+    Для оценки так делать нельзя (модель увидит спрятанные ответы), но итоговая модель для выдачи
+    должна учиться на всех данных. Поэтому её качество меряем не на ней, а по протоколу (E05, E16).
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: Массив anime_id каталога.
     :param manifest: Общая сводка сборки (дата, данные, seed).
-    :returns: anime_id каталога по возрастанию - порядок строк векторов.
+    :returns: anime_id каталога по возрастанию - порядок номеров аниме retrieval.
     """
-    # 1. данные: все пользователи, только аниме каталога
-    matrix, item_ids = production_matrix(table, catalog)
+    # 1. обучение на всех пользователях с параметрами, выбранными в E05 (iALS) или E15 (EASE)
+    retrieval, item_ids = fit_retrieval(table, catalog, everyone=True)
 
-    # 2. обучение с параметрами, выбранными в E05
-    confidence = als.build_confidence_matrix(matrix)
-    model = als.fit_als(confidence, RETRIEVAL.factors)
-
-    # 3. сохранение того, что нужно выдаче (без implicit и данных пользователей)
-    params = AlsParams(alpha=RETRIEVAL.alpha, regularization=RETRIEVAL.regularization, factors=RETRIEVAL.factors)
-    n_users, n_items = matrix.shape
-    als_manifest = {**manifest, "users": n_users, "items": n_items, "settings": as_manifest(retrieval=RETRIEVAL)}
+    # 2. сохранение того, что нужно выдаче (без кода обучения и данных пользователей)
+    settings = as_manifest(retrieval=RETRIEVAL, ease=EASE)
+    retrieval_manifest = {**manifest, "model": retrieval.name, "items": len(item_ids), "settings": settings}
     directory = anime_directory(item_ids)
-    save_als(ALS_ARTIFACTS, model.item_factors, item_ids, directory, params, als_manifest)
-    logger.info("iALS: пользователей %s, аниме %s, сохранено в %s", logs.num(n_users), logs.num(n_items), ALS_ARTIFACTS)
+    save_retrieval(RETRIEVAL_ARTIFACTS, retrieval, item_ids, directory, retrieval_manifest)
+    logger.info("retrieval %s: аниме %s, сохранено в %s", retrieval.name, logs.num(len(item_ids)), RETRIEVAL_ARTIFACTS)
     return item_ids
 
 
 def export_ranker(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> None:
     """Обучает CatBoost так же, как при оценке на val и test, и сохраняет models/ranker_v0.
 
-    Модель учится на кандидатах train-пользователей из config.RANKING_DATA (out-of-fold iALS) -
+    Модель учится на кандидатах train-пользователей из config.RANKING_DATA (out-of-fold retrieval) -
     это ровно та модель, которую мерили в E07-E09. Вместе с ней сохраняются порядок признаков
     и данные каталога, по которым выдача считает признаки пары для нового пользователя.
 
@@ -189,17 +167,17 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
 
 
 def main() -> None:
-    """Собирает все артефакты выдачи: models/als_v0, models/ranker_v0 и models/rerank_v0."""
+    """Собирает все артефакты выдачи: models/retrieval_v0, models/ranker_v0 и models/rerank_v0."""
     table, catalog = store.load_interactions()
     built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     # общая сводка: когда и из каких данных собрано
     manifest = {"built_at_utc": built_at, "interactions": config.INTERACTIONS.name,
                 "source": config.SOURCE.name, "seed": PROTOCOL.seed}
-    item_ids = export_als(table, catalog, manifest)
+    item_ids = export_retrieval(table, catalog, manifest)
     export_ranker(table, item_ids, manifest)
     export_rerank(table, item_ids, manifest)
-    print(f"Saved {ALS_ARTIFACTS}, {RANKER_ARTIFACTS} and {RERANK_ARTIFACTS}")
+    print(f"Saved {RETRIEVAL_ARTIFACTS}, {RANKER_ARTIFACTS} and {RERANK_ARTIFACTS}")
 
 
 if __name__ == "__main__":

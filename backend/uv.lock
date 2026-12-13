@@ -2017,6 +2017,7 @@ dependencies = [
     { name = "pandas" },
     { name = "scipy" },
     { name = "serving" },
+    { name = "threadpoolctl" },
 ]
 
 [package.metadata]
@@ -2030,6 +2031,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=3.0.6" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "serving", editable = "serving" },
+    { name = "threadpoolctl", specifier = ">=3.7.0" },
 ]
 
 [[package]]

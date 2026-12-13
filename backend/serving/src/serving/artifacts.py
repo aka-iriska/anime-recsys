@@ -4,7 +4,6 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from catboost import CatBoostRanker
 
@@ -12,49 +11,9 @@ from core import config
 from core.catalog import anime as anime_catalog
 from core.settings import RerankSettings
 
-ALS_ARTIFACTS = config.MODELS / "als_v0"  # папка с артефактами iALS для выдачи
+RETRIEVAL_ARTIFACTS = config.MODELS / "retrieval_v0"  # retrieval (iALS или EASE) и справочник аниме для выдачи
 RERANK_ARTIFACTS = config.MODELS / "rerank_v0"  # данные и настройки правил ленты (serving.rerank)
 RANKER_ARTIFACTS = config.MODELS / "ranker_v0"  # CatBoost и данные каталога для признаков пары
-
-
-@dataclass(frozen=True)
-class AlsParams:
-    """Параметры iALS, нужные для вектора нового пользователя.
-
-    :cvar alpha: Уверенность просмотра (в implicit: alpha · значение клетки).
-    :cvar regularization: Штраф за размер вектора.
-    :cvar factors: Длина векторов.
-    """
-
-    alpha: float
-    regularization: float
-    factors: int
-
-
-def save_als(path: Path, item_factors: np.ndarray, item_ids: np.ndarray, anime: pd.DataFrame,
-             params: AlsParams, manifest: dict) -> None:
-    """Сохраняет всё, что нужно выдаче: векторы аниме, их id, справочник названий и параметры.
-
-    :param path: Папка артефактов (создаётся, существующие файлы перезаписываются).
-    :param item_factors: Векторы аниме, форма (n_items, factors).
-    :param item_ids: anime_id в порядке строк item_factors.
-    :param anime: Справочник аниме каталога: anime_id, name, russian, kind, aired_on, episodes,
-        genres, poster_url, poster_main_url.
-    :param params: Параметры iALS.
-    :param manifest: Сводка обучения (дата, число пользователей и т. п.).
-    """
-
-    path.mkdir(parents=True, exist_ok=True)
-    factors32 = item_factors.astype(np.float32)
-    ids64 = item_ids.astype(np.int64)
-    np.save(path / "item_factors.npy", factors32)
-    np.save(path / "item_ids.npy", ids64)
-    anime.to_csv(path / "anime.csv", index=False)
-    with (path / "params.json").open("w", encoding="utf-8") as handle:
-        params_dict = asdict(params)
-        json.dump(params_dict, handle, ensure_ascii=False, indent=2)
-    with (path / "manifest.json").open("w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, ensure_ascii=False, indent=2)
 
 
 def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Series, popularity: pd.Series,
@@ -114,22 +73,6 @@ def load_rerank(path: Path) -> RerankRules:
         stored = json.load(handle)
     settings = RerankSettings(**stored)
     return RerankRules(prequels=prequels, franchise_of=franchise_of, popularity=popularity, settings=settings)
-
-
-def load_als(path: Path) -> tuple[np.ndarray, np.ndarray, pd.DataFrame, AlsParams]:
-    """Читает артефакты iALS.
-
-    :param path: Папка артефактов.
-    :returns: (item_factors, item_ids, справочник аниме, параметры).
-    """
-
-    item_factors = np.load(path / "item_factors.npy")
-    item_ids = np.load(path / "item_ids.npy")
-    anime = pd.read_csv(path / "anime.csv")
-    with (path / "params.json").open(encoding="utf-8") as handle:
-        stored = json.load(handle)
-    params = AlsParams(**stored)
-    return item_factors, item_ids, anime, params
 
 
 @dataclass(frozen=True)

@@ -60,6 +60,8 @@ class RetrievalSettings:
     :cvar regularization: Штраф за размер векторов.
     :cvar iterations: Число чередований «пользователи / аниме».
     :cvar n_candidates: Сколько кандидатов retrieval передаёт в ranking.
+    :cvar model: Чем отбирать кандидатов для ranking и в выдаче: "ials" или "ease_mal" (EASE с
+        априором MAL, E15; принят по E16).
     """
 
     factors: int = 128
@@ -67,6 +69,23 @@ class RetrievalSettings:
     regularization: float = 0.01
     iterations: int = 15
     n_candidates: int = 100
+    model: str = "ease_mal"
+
+
+@dataclass(frozen=True)
+class EaseSettings:
+    """EASE с априором MAL (E15): подобрано на val.
+
+    :cvar regularization: λ обычного EASE на Shikimori (и для столбцов аниме, которых нет в MAL).
+    :cvar prior_regularization: λ EASE, обученного только на MAL (априор B0).
+    :cvar prior_strength: Сила, с которой столбцы аниме из MAL тянутся к B0.
+    :cvar negative_weight: Во сколько раз негатив истории (оценка ниже средней) отталкивает кандидатов.
+    """
+
+    regularization: float = 100.0
+    prior_regularization: float = 3000.0
+    prior_strength: float = 1000.0
+    negative_weight: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -126,18 +145,21 @@ class FeedbackSettings:
     :cvar min_explicit_for_mean: Сколько явных оценок нужно, чтобы знать шкалу пользователя
         (негатив «ниже средней», core.feedback.below_mean_mask).
     :cvar negative_weight: Сила понижения кандидата за близость к негативу: из итогового балла
-        ленты (в единицах стандартного отклонения) вычитается negative_weight × наибольший
-        косинус векторов iALS кандидата и негативов (отрицательный косинус считается нулём).
+        ленты (в единицах стандартного отклонения) вычитается negative_weight × наибольшая
+        близость кандидата к негативам по retrieval (отрицательная считается нулём). Масштаб
+        близости зависит от модели: у EASE (косинус строк B) медиана около 0,05, у iALS (косинус
+        векторов) около 0,3; 5 подобрано для EASE, для iALS было 2.
     """
 
     low_score: int = 4
     min_explicit_for_mean: int = 5
-    negative_weight: float = 2.0
+    negative_weight: float = 5.0
 
 
 # принятые решения; обучение читает их отсюда, экспорт пишет их в артефакты выдачи
 PROTOCOL = ProtocolSettings()
 RETRIEVAL = RetrievalSettings()
+EASE = EaseSettings()
 RANKING = RankingSettings()
 RERANK = RerankSettings()
 EVALUATION = EvaluationSettings()

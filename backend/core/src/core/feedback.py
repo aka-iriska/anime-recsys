@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 
 import pandas as pd
@@ -44,12 +44,15 @@ class UserSignals:
     :cvar negatives: anime_id явных негативов: похожее на них лента понижает.
     :cvar seen: anime_id всех записей: их лента не показывает.
     :cvar favourites: anime_id избранного.
+    :cvar below_mean: anime_id с оценкой ниже средней оценки пользователя (правило E12): retrieval
+        EASE отталкивает похожее на них и не считает их позитивами.
     """
 
     positives: list[int]
     negatives: list[int]
     seen: set[int]
     favourites: list[int]
+    below_mean: list[int] = field(default_factory=list)
 
 
 def is_low_score(score: int) -> bool:
@@ -127,6 +130,20 @@ def below_mean_mask(user_id: pd.Series, score: pd.Series, margin: float = 0.0) -
     return (known_scale & relative) | (~known_scale & absolute)
 
 
+def below_mean_entries(entries: list[ListEntry]) -> list[int]:
+    """Аниме списка с оценкой ниже средней оценки пользователя - то же правило, что below_mean_mask.
+
+    :param entries: Записи списка одного пользователя (без повторов).
+    :returns: anime_id в порядке записей.
+    """
+    if not entries:
+        return []
+    scores = pd.Series([e.score for e in entries])
+    user = pd.Series(0, index=scores.index)
+    below = below_mean_mask(user, scores)
+    return [e.anime_id for e, is_below in zip(entries, below) if is_below]
+
+
 def split_entries(entries: Iterable[ListEntry]) -> UserSignals:
     """Раскладывает список на позитивы, негативы, просмотренное и избранное.
 
@@ -148,4 +165,5 @@ def split_entries(entries: Iterable[ListEntry]) -> UserSignals:
     negatives = [e.anime_id for e in unique if is_negative(e)]
     favourites = [e.anime_id for e in unique if e.favourite]
     seen = set(latest)
-    return UserSignals(positives=positives, negatives=negatives, seen=seen, favourites=favourites)
+    below_mean = below_mean_entries(unique)
+    return UserSignals(positives=positives, negatives=negatives, seen=seen, favourites=favourites, below_mean=below_mean)
