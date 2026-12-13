@@ -6,7 +6,7 @@ TRAIN := $(UV) python -m training
 PARSER ?= ../../shikimori-parse  # репозиторий shikimori-parse (для постеров)
 
 .DEFAULT_GOAL := help
-.PHONY: help install data mal ranking-data retrieval ranking rerank final-test simulate export posters \
+.PHONY: help install data mal ranking-data retrieval ranking rerank final-test simulate feed-metrics export posters \
         test lint api web up down
 
 help: ## список целей
@@ -43,6 +43,9 @@ final-test: ## один раз: все стадии на test-пользоват
 
 simulate: ## симуляция обратной связи и A/B против популярности (E10), ~4 минуты
 	$(TRAIN).simulation.feedback
+
+feed-metrics: ## метрики ленты этапа 2 на val: продолжения, ndcg вне франшиз, влияние истории (E18), ~2 минуты
+	$(TRAIN).evaluation.feed_metrics
 
 # ---------- выдача
 export: ## итоговые retrieval (EASE), CatBoost и данные правил -> backend/models, ~2 минуты
