@@ -132,7 +132,7 @@ class FeedResponse(BaseModel):
     """Лента.
 
     :cvar items: Позиции по порядку показа.
-    :cvar strategy: "personal" (iALS → CatBoost → правила) или "popular" (истории в каталоге нет).
+    :cvar strategy: "personal" (retrieval → CatBoost → правила) или "popular" (истории в каталоге нет).
     :cvar history_used: Сколько аниме истории нашлось в каталоге.
     """
 
@@ -201,19 +201,20 @@ def request_signals(request: FeedRequest) -> feedback.UserSignals:
     positives = signals.positives + [a for a in request.history if a not in signals.seen]
     seen = signals.seen | set(request.history) | set(request.exclude)
     favourites = signals.favourites + list(request.favourites)
-    return feedback.UserSignals(positives=positives, negatives=signals.negatives, seen=seen, favourites=favourites)
+    return feedback.UserSignals(positives=positives, negatives=signals.negatives, seen=seen, favourites=favourites,
+                                below_mean=signals.below_mean)
 
 
 @app.post("/feed")
 def feed(request: FeedRequest) -> FeedResponse:
-    """Лента по истории пользователя: iALS → CatBoost → правила ленты, с причинами показа.
+    """Лента по истории пользователя: retrieval (EASE или iALS) → CatBoost → правила ленты, с причинами показа.
 
     :param request: Список пользователя, исключения, избранное и длина ленты.
     :returns: FeedResponse.
     """
     signals = request_signals(request)
     result = app.state.recommender.feed(signals.positives, exclude=signals.seen, favourites=signals.favourites,
-                                        k=request.k, negatives=signals.negatives)
+                                        k=request.k, negatives=signals.negatives, below_mean=signals.below_mean)
     items = []
     for item in result.items:
         out = FeedItemOut(anime=anime_out(item.card), score=item.score, reason=item.reason,

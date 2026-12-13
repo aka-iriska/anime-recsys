@@ -7,13 +7,13 @@ import numpy as np
 import pandas as pd
 
 from core import logs
-from core.settings import RERANK, RETRIEVAL
-from serving.artifacts import ALS_ARTIFACTS, RANKER_ARTIFACTS, RERANK_ARTIFACTS, load_als, load_ranker, load_rerank
+from core.settings import RERANK
+from serving.artifacts import RANKER_ARTIFACTS, RERANK_ARTIFACTS, RETRIEVAL_ARTIFACTS, load_ranker, load_rerank
 from serving.recommender import Recommender
+from serving.retrieval import load_retrieval
 from training.evaluation import protocol, stats
 from training.interactions import store
-from training.interactions.matrix import build_train_matrix
-from training.retrieval import als
+from training.retrieval.final import fit_retrieval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -118,8 +118,8 @@ def load_users(table: pd.DataFrame, item_ids: np.ndarray, group: str = GROUP) ->
 def simulation_recommender(table: pd.DataFrame, catalog: np.ndarray) -> tuple[Recommender, pd.Series]:
     """Сервис выдачи без утечки: те же классы, что в продукте, но модели не видели пользователей группы.
 
-    Итоговый iALS из models/als_v0 обучен на всех пользователях (в том числе на спрятанных
-    ответах test), поэтому здесь iALS переобучается на train-пользователях, как в E09.
+    Итоговый retrieval из models/retrieval_v0 обучен на всех пользователях (в том числе на спрятанных
+    ответах test), поэтому здесь он переобучается на train-пользователях, как в E09.
     CatBoost из models/ranker_v0 и так обучен только на train-кандидатах. Популярность в
     правилах ленты - тоже по train-пользователям.
 
@@ -127,13 +127,11 @@ def simulation_recommender(table: pd.DataFrame, catalog: np.ndarray) -> tuple[Re
     :param catalog: Массив anime_id каталога.
     :returns: (Recommender, число train-зрителей каждого аниме каталога).
     """
-    # iALS по train-пользователям
-    matrix, _, item_ids = build_train_matrix(table, catalog)
-    confidence = als.build_confidence_matrix(matrix)
-    model = als.fit_als(confidence, RETRIEVAL.factors)
+    # retrieval по train-пользователям
+    retrieval, item_ids = fit_retrieval(table, catalog, everyone=False)
 
-    # справочник и параметры iALS, CatBoost, правила - из артефактов выдачи
-    _, exported_ids, anime, params = load_als(ALS_ARTIFACTS)
+    # справочник, CatBoost, правила - из артефактов выдачи
+    _, exported_ids, anime = load_retrieval(RETRIEVAL_ARTIFACTS)
     if not np.array_equal(exported_ids, item_ids):
         raise ValueError("Каталог артефактов не совпадает с каталогом протокола: пересоберите export_models")
     ranker = load_ranker(RANKER_ARTIFACTS)
@@ -144,7 +142,7 @@ def simulation_recommender(table: pd.DataFrame, catalog: np.ndarray) -> tuple[Re
     viewers = table[is_train_completed].groupby("anime_id")["user_id"].nunique()
     viewers = viewers.reindex(item_ids, fill_value=0)
     rules = replace(rules, popularity=np.log1p(viewers).astype(float))
-    recommender = Recommender(model.item_factors, item_ids, anime, params, ranker, rules)
+    recommender = Recommender(retrieval, item_ids, anime, ranker, rules)
     return recommender, viewers
 
 

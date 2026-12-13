@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -12,14 +14,16 @@ from scipy.sparse import csr_matrix
 
 from core import config, logs
 from core.catalog import franchise
-from core.settings import PROTOCOL, RANKING, RETRIEVAL, as_manifest
+from core.feedback import below_mean_mask
+from core.settings import EASE, PROTOCOL, RANKING, RETRIEVAL, as_manifest
 from core.validation import require
 from training.evaluation import protocol
 from training.interactions import split, store
 from training.interactions.matrix import build_histories, build_train_matrix
-from training.retrieval import als
+from training.retrieval import als, ease_mal
 
 OUTPUT = config.RANKING_DATA
+EMPTY = np.array([], dtype=int)
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -35,6 +39,7 @@ class UserSplit:
     :cvar target: Спрятанные ответы - будущие метки 1.
     :cvar fold: Часть для train-пользователя, -1 для val/test.
     :cvar row: Строка пользователя в обучающей матрице, -1 для val/test (их там нет).
+    :cvar input_negative: Оценки ниже средней пользователя из input (правило E12) - их учитывает EASE.
     """
 
     user_id: int
@@ -43,6 +48,13 @@ class UserSplit:
     target: np.ndarray
     fold: int = -1
     row: int = -1
+    input_negative: np.ndarray = field(default_factory=lambda: EMPTY)
+
+
+# балл всех аниме каталога для пользователя; так стадия retrieval видна датасету
+Scorer = Callable[[UserSplit], np.ndarray]
+# обучает retrieval без перечисленных пользователей и возвращает Scorer
+FoldFitter = Callable[[list[UserSplit]], Scorer]
 
 
 def eligible_train_users(table: pd.DataFrame, train_users: np.ndarray) -> tuple[dict[int, pd.DataFrame], dict[int, int], list[int]]:
@@ -108,8 +120,14 @@ def split_one_user(rows: pd.DataFrame, item_ids: np.ndarray, sequels: dict[int, 
     # input - всё остальное: по позитивам из него считаем вектор, всё из него исключаем из кандидатов
     input_positive = np.setdiff1d(positive, target)
     input_all = np.setdiff1d(cols, target)
+
+    # негативы input: оценки ниже средней пользователя по его известной части
+    input_rows = rows[~np.isin(cols, target)]
+    negative = below_mean_mask(input_rows["user_id"], input_rows["score"]).to_numpy()
+    negative_ids = input_rows["anime_id"].to_numpy()[negative]
+    input_negative = np.searchsorted(item_ids, negative_ids)
     return UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all,
-                     target=np.sort(target), fold=int(fold), row=row)
+                     target=np.sort(target), fold=int(fold), row=row, input_negative=np.sort(input_negative))
 
 
 def check_no_holes(users: dict[int, UserSplit], item_ids: np.ndarray, sequels: dict[int, set[int]]) -> None:
@@ -210,19 +228,15 @@ def input_histories(table: pd.DataFrame, item_ids: np.ndarray, users: dict[int, 
     return history
 
 
-def top_candidates(model, input_positive: np.ndarray, input_all: np.ndarray, n_items: int) -> tuple[np.ndarray, np.ndarray]:
-    """Топ-RETRIEVAL.n_candidates кандидатов iALS для одного пользователя.
+def top_candidates(scores: np.ndarray, input_all: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Топ-RETRIEVAL.n_candidates кандидатов retrieval для одного пользователя.
 
-    :param model: Обученная iALS-модель (als.fit_als).
-    :param input_positive: Индексы его позитивов из input (для вектора пользователя).
+    :param scores: Баллы всех аниме каталога для пользователя (Scorer).
     :param input_all: Индексы всех его аниме из input (не могут быть кандидатами).
-    :param n_items: Число аниме в каталоге.
     :returns: (индексы кандидатов, их баллы), по убыванию балла.
     """
-
-    # баллы всех аниме по истории пользователя - тот же шаг, что в ленте iALS
-    scores = als.score_items(model, input_positive, n_items)
-    scores = scores.astype(np.float64)
+    # копия: дальше в неё пишем -inf
+    scores = np.array(scores, dtype=np.float64)
 
     # уже знакомое пользователю не рекомендуем
     scores[input_all] = -np.inf
@@ -289,72 +303,137 @@ def fit_without(matrix: csr_matrix, rows_out: np.ndarray) -> AlternatingLeastSqu
     return als.fit_als(confidence, RETRIEVAL.factors)
 
 
-def candidates_for(model, users: list[UserSplit], group: str, item_ids: np.ndarray) -> pd.DataFrame:
+def ials_fitter(matrix: csr_matrix, n_items: int) -> FoldFitter:
+    """Retrieval iALS: модель без пользователей части, вектор пользователя - по его позитивам.
+
+    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
+    :param n_items: Число аниме в каталоге.
+    :returns: FoldFitter.
+    """
+    def fit_fold(users_out: list[UserSplit]) -> Scorer:
+        # iALS без строк пользователей части
+        rows_out = np.array([user.row for user in users_out], dtype=int)
+        model = fit_without(matrix, rows_out)
+
+        def score_user(user: UserSplit) -> np.ndarray:
+            # тот же шаг, что в ленте iALS
+            return als.score_items(model, user.input_positive, n_items)
+
+        return score_user
+
+    return fit_fold
+
+
+def ease_fitter(table: pd.DataFrame, item_ids: np.ndarray) -> FoldFitter:
+    """Retrieval EASE с априором MAL (E15): веса без пользователей части, балл - по позитивам и негативам.
+
+    Априор B0 по MAL считается один раз: пользователи MAL не входят в части.
+
+    :param table: Таблица взаимодействий (v4: с MAL в train).
+    :param item_ids: Отсортированные anime_id каталога.
+    :returns: FoldFitter.
+    """
+    prior = ease_mal.fit_mal_prior(table, item_ids)
+    rows = ease_mal.feed_train_rows(table)
+
+    def fit_fold(users_out: list[UserSplit]) -> Scorer:
+        # EASE по пользователям сайта ленты, кроме пользователей части
+        out_ids = [user.user_id for user in users_out]
+        kept = rows[~rows["user_id"].isin(out_ids)]
+        weights = ease_mal.fit(kept, item_ids, prior)
+
+        def score_user(user: UserSplit) -> np.ndarray:
+            # негатив не считается позитивом, даже если статус «досмотрено»
+            liked = np.setdiff1d(user.input_positive, user.input_negative)
+            return ease_mal.score(weights, liked, user.input_negative)
+
+        return score_user
+
+    return fit_fold
+
+
+def candidates_for(score_user: Scorer, users: list[UserSplit], group: str, item_ids: np.ndarray) -> pd.DataFrame:
     """Строки датасета для пользователей, которых модель не видела: кандидаты и метки.
 
-    :param model: Результат fit_without.
+    :param score_user: Баллы retrieval для пользователя (результат FoldFitter).
     :param users: Пользователи (их input и спрятанное).
     :param group: "train", "val" или "test".
     :param item_ids: Отсортированные anime_id каталога.
     :returns: DataFrame кандидатов всех этих пользователей (см. candidate_rows).
     """
     frames = []
-    n_items = len(item_ids)
     for user in users:
         # кандидаты по input и метки по спрятанному
-        top, scores = top_candidates(model, user.input_positive, user.input_all, n_items)
+        user_scores = score_user(user)
+        top, scores = top_candidates(user_scores, user.input_all)
         rows = candidate_rows(group, user.fold, user.user_id, top, scores, user.target, item_ids)
         frames.append(rows)
     return pd.concat(frames, ignore_index=True)
 
 
-def build_train_candidates(matrix: csr_matrix, item_ids: np.ndarray, users: dict[int, UserSplit]) -> pd.DataFrame:
-    """Кандидаты для train-пользователей: iALS для каждой части обучен без неё.
+def build_train_candidates(fit_fold: FoldFitter, item_ids: np.ndarray, users: dict[int, UserSplit]) -> pd.DataFrame:
+    """Кандидаты для train-пользователей: retrieval для каждой части обучен без неё.
 
-    Обучая iALS без части, мы делаем её пользователей новыми для модели, как val-пользователи для итоговой модели.
-    Стоимость: RANKING.n_folds обучений iALS (около секунды каждое) и один fold-in на пользователя.
+    Обучая retrieval без части, мы делаем её пользователей новыми для модели, как val-пользователи для итоговой модели.
+    Стоимость: RANKING.n_folds обучений (iALS - секунды, EASE - десятки секунд) и баллы на пользователя.
 
-    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
+    :param fit_fold: ials_fitter или ease_fitter.
     :param item_ids: Отсортированные anime_id каталога.
     :param users: Результат split_train_users.
     :returns: DataFrame кандидатов всех train-пользователей (см. candidate_rows).
     """
     frames = []
     for fold in range(RANKING.n_folds):
-        # пользователи этой части и iALS без них
+        # пользователи этой части и retrieval без них
         in_fold = [user for user in users.values() if user.fold == fold]
-        rows_out = np.array([user.row for user in in_fold])
-        model = fit_without(matrix, rows_out)
+        score_user = fit_fold(in_fold)
 
         # кандидаты и метки для каждого пользователя части
-        fold_candidates = candidates_for(model, in_fold, "train", item_ids)
+        fold_candidates = candidates_for(score_user, in_fold, "train", item_ids)
         frames.append(fold_candidates)
     candidates = pd.concat(frames, ignore_index=True)
     logs.table(logger, "кандидаты train (100 на пользователя)", candidates)
     return candidates
 
 
+def input_negatives(table: pd.DataFrame, group: str, item_ids: np.ndarray) -> dict[int, np.ndarray]:
+    """Негативы input val/test-пользователей: оценки ниже их средней (правило E12).
+
+    :param table: Таблица взаимодействий.
+    :param group: "val" или "test".
+    :param item_ids: Отсортированные anime_id каталога.
+    :returns: {user_id: номера столбцов негативов}.
+    """
+    inputs = table[table["split"] == f"{group}_input"]
+    negative = below_mean_mask(inputs["user_id"], inputs["score"])
+    rows = inputs[negative]
+    result = {}
+    for user_id, user_rows in rows.groupby("user_id"):
+        anime_ids = user_rows["anime_id"].to_numpy()
+        result[int(user_id)] = np.searchsorted(item_ids, anime_ids)
+    return result
+
+
 def build_eval_candidates(table: pd.DataFrame,
-                          matrix: csr_matrix,
+                          fit_fold: FoldFitter,
                           item_ids: np.ndarray,
                           group: str = "val"
                           ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Кандидаты для val (или test): iALS обучен на всех train-пользователях.
+    """Кандидаты для val (или test): retrieval обучен на всех train-пользователях.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
+    :param fit_fold: ials_fitter или ease_fitter.
     :param item_ids: Отсортированные anime_id каталога.
     :param group: "val" или "test".
     :returns: (кандидаты, число спрятанных ответов на пользователя).
     """
-    # итоговый iALS по всем train-пользователям: val-пользователей он не видел
-    nobody = np.array([], dtype=int)
-    model = fit_without(matrix, nobody)
+    # итоговый retrieval по всем train-пользователям: val-пользователей он не видел
+    score_user = fit_fold([])
 
-    # для каждого пользователя: что он уже знает (seen), что спрятано (targets) и его позитивы из input
+    # для каждого пользователя: что он уже знает (seen), что спрятано (targets), его позитивы и негативы из input
     cases = protocol.build_cases(table, group)
     histories = build_histories(table, group, item_ids)
-    empty = np.array([], dtype=int)
+    negatives = input_negatives(table, group, item_ids)
     users = []
     for user_id, (seen, targets) in cases.items():
         # anime_id → номера столбцов матрицы
@@ -362,10 +441,12 @@ def build_eval_candidates(table: pd.DataFrame,
         target_ids = np.array(sorted(targets), dtype=int)
         input_all = np.searchsorted(item_ids, seen_ids)
         target = np.searchsorted(item_ids, target_ids)
-        input_positive = histories.get(user_id, empty)
-        users.append(UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all, target=target))
+        input_positive = histories.get(user_id, EMPTY)
+        input_negative = negatives.get(user_id, EMPTY)
+        users.append(UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all, target=target,
+                               input_negative=input_negative))
 
-    candidates = candidates_for(model, users, group, item_ids)
+    candidates = candidates_for(score_user, users, group, item_ids)
 
     # сколько ответов спрятано у каждого пользователя (для recall_of_candidates)
     target_rows = []
@@ -376,24 +457,41 @@ def build_eval_candidates(table: pd.DataFrame,
     return candidates, n_targets
 
 
-def build() -> tuple[pd.DataFrame, pd.DataFrame]:
+def make_fitter(model: str, table: pd.DataFrame, matrix: csr_matrix, item_ids: np.ndarray) -> FoldFitter:
+    """Retrieval по названию из настроек.
+
+    :param model: "ials" или "ease_mal" (RETRIEVAL.model).
+    :param table: Таблица взаимодействий.
+    :param matrix: Матрица (n_users, n_items) из build_train_matrix (нужна iALS).
+    :param item_ids: Отсортированные anime_id каталога.
+    :returns: FoldFitter.
+    """
+    require(model in ("ials", "ease_mal"), f"Unknown retrieval model: {model}")
+    if model == "ease_mal":
+        return ease_fitter(table, item_ids)
+    return ials_fitter(matrix, len(item_ids))
+
+
+def build(model: str = RETRIEVAL.model) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Собирает кандидатов для train (по частям) и val.
 
+    :param model: Retrieval: "ials" или "ease_mal".
     :returns: (candidates, targets): кандидаты всех пользователей и число спрятанных ответов
         у каждого.
     """
     # данные протокола и матрица train-пользователей
     table, catalog = store.load_interactions()
     matrix, train_users, item_ids = build_train_matrix(table, catalog)
+    fit_fold = make_fitter(model, table, matrix, item_ids)
 
-    # train: делим на части, прячем часть просмотров, кандидаты от iALS без своей части
+    # train: делим на части, прячем часть просмотров, кандидаты от retrieval без своей части
     users = split_train_users(table, item_ids, train_users)
-    train_candidates = build_train_candidates(matrix, item_ids, users)
+    train_candidates = build_train_candidates(fit_fold, item_ids, users)
     n_targets = [len(user.target) for user in users.values()]
     train_targets = pd.DataFrame({"group": "train", "user_id": list(users), "n_targets": n_targets})
 
-    # val: кандидаты от iALS по всем train-пользователям
-    val_candidates, val_targets = build_eval_candidates(table, matrix, item_ids, "val")
+    # val: кандидаты от retrieval по всем train-пользователям
+    val_candidates, val_targets = build_eval_candidates(table, fit_fold, item_ids, "val")
 
     # общий датасет: train и val в одной таблице, различаются колонкой group
     candidates = pd.concat([train_candidates, val_candidates], ignore_index=True)
@@ -422,13 +520,17 @@ def recall_of_candidates(candidates: pd.DataFrame, targets: pd.DataFrame) -> pd.
     return found.groupby(["group", "fold"])["recall"].mean()
 
 
-def main() -> None:
-    """Строит датасет, печатает сводку и сохраняет в OUTPUT (не перезаписывает)."""
-    if OUTPUT.exists():
-        raise FileExistsError(f"Output already exists; nothing was overwritten: {OUTPUT}")
+def main(model: str = RETRIEVAL.model, output: Path = OUTPUT) -> None:
+    """Строит датасет, печатает сводку и сохраняет в output (не перезаписывает).
+
+    :param model: Retrieval: "ials" или "ease_mal".
+    :param output: Папка датасета.
+    """
+    if output.exists():
+        raise FileExistsError(f"Output already exists; nothing was overwritten: {output}")
 
     # сборка датасета и проверка на утечку
-    candidates, targets = build()
+    candidates, targets = build(model)
     recall = recall_of_candidates(candidates, targets)
 
     # сводка для печати и manifest.json
@@ -441,6 +543,7 @@ def main() -> None:
     for (group, fold), value in recall.items():
         recall_by_group_fold[f"{group}/{fold}"] = round(float(value), 4)
     summary = {
+        "retrieval_model": model,
         "rows": len(candidates),
         "users_train": int(users_train),
         "users_val": int(users_val),
@@ -449,20 +552,20 @@ def main() -> None:
     }
 
     # сохранение: кандидаты, число спрятанных ответов, параметры сборки
-    OUTPUT.mkdir(parents=True)
-    candidates.to_csv(OUTPUT / "candidates.csv", index=False)
-    targets.to_csv(OUTPUT / "targets.csv", index=False)
+    output.mkdir(parents=True)
+    candidates.to_csv(output / "candidates.csv", index=False)
+    targets.to_csv(output / "targets.csv", index=False)
     manifest = {
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
-        "config": as_manifest(protocol=PROTOCOL, retrieval=RETRIEVAL, ranking=RANKING),
+        "config": as_manifest(protocol=PROTOCOL, retrieval=RETRIEVAL, ease=EASE, ranking=RANKING),
         "summary": summary,
     }
-    with (OUTPUT / "manifest.json").open("w", encoding="utf-8") as handle:
+    with (output / "manifest.json").open("w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     summary_text = json.dumps(summary, ensure_ascii=False, indent=2)
     print(summary_text)
-    print(f"Built {OUTPUT}")
+    print(f"Built {output}")
 
 
 if __name__ == "__main__":
