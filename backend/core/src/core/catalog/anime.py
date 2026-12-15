@@ -83,6 +83,30 @@ def studio_name(studio_id: float) -> str:
 
 CATEGORICAL_FEATURES: list[str] = ["kind", "rating", "origin", "studio"]
 
+# темы Shikimori, которые на деле не тема сюжета: ярлык качества не надоедает, как 105-й исэкай
+NOT_THEMES: tuple[str, ...] = ("Award Winning",)
+
+
+def load_anime_themes() -> pd.DataFrame:
+    """Темы Shikimori каждого аниме (исэкай, школа, меха, гарем...) без жанров и демографии.
+
+    Жанры и темы лежат в одной таблице anime_genres, различает их genres.kind. Ярлыки из
+    NOT_THEMES темой не считаются.
+
+    :returns: DataFrame с колонками anime_id, theme_id (у аниме может быть несколько тем или ни одной).
+    """
+    genres = pd.read_csv(config.SOURCE / "genres.csv")
+    anime_genres = pd.read_csv(config.SOURCE / "anime_genres.csv")
+
+    # id тем без ярлыков
+    is_theme = (genres["kind"] == "theme") & ~genres["name"].isin(NOT_THEMES)
+    theme_ids = genres.loc[is_theme, "genre_id"]
+
+    # пары «аниме, его тема»
+    themes = anime_genres[anime_genres["genre_id"].isin(theme_ids)]
+    themes = themes.rename(columns={"genre_id": "theme_id"})
+    return themes.reset_index(drop=True)
+
 
 def categorical_as_text(features: pd.DataFrame) -> pd.DataFrame:
     """Категориальные колонки - обычные строки, пропуск - "unknown".

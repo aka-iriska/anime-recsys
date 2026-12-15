@@ -116,11 +116,26 @@ class RerankSettings:
     :cvar feed_length: Длина ленты.
     :cvar max_per_franchise: Не больше стольких аниме одной франшизы; None - без лимита.
     :cvar popularity_weight: Сила штрафа за популярность; 0 - без штрафа.
+    :cvar stale_sequel_years: Продолжение досмотренного считается давно вышедшим, если вышло не меньше
+        стольких лет назад: пользователь успел бы его посмотреть, но его нет в списке (отзыв друзей, этап 2).
+    :cvar stale_sequel_weight: Понижение давно вышедшего продолжения досмотренного в единицах стандартного
+        отклонения; 0 - без понижения (E19).
+    :cvar taste_count: На сколько вкусов делить историю для квот ленты (serving.tastes); 0 - без квот (E20).
+    :cvar min_taste_size: В среднем не меньше стольких аниме истории на вкус: при короткой истории вкусов
+        меньше, при одном вкусе квот нет.
+    :cvar max_per_theme: Не больше стольких аниме одной темы Shikimori (исэкай, школа...) на странице
+        ленты; аниме с несколькими темами занимает место в каждой; None - без лимита. 2 убирает повторы
+        3+ раз почти без потери ndcg@10 (E22).
     """
 
     feed_length: int = 10
     max_per_franchise: int | None = 1
     popularity_weight: float = 0.7
+    stale_sequel_years: float = 2.0
+    stale_sequel_weight: float = 1.0
+    taste_count: int = 0
+    min_taste_size: int = 3
+    max_per_theme: int | None = 2
 
 
 @dataclass(frozen=True)

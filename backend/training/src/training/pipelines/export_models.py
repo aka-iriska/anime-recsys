@@ -147,7 +147,7 @@ def export_ranker(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
 
 
 def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> None:
-    """Сохраняет данные и настройки правил ленты: приквелы, франшизы, популярность (models/rerank_v0).
+    """Сохраняет данные и настройки правил ленты: приквелы, франшизы, популярность, темы (models/rerank_v0).
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param item_ids: anime_id каталога по возрастанию.
@@ -162,7 +162,11 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     completed = store.feed_rows(table[table["status"] == "completed"])
     popularity = item_popularity(completed)
     popularity = popularity.reindex(item_ids, fill_value=0.0)
-    save_rerank(RERANK_ARTIFACTS, prequels, franchise_of, popularity, RERANK, manifest)
+
+    # темы Shikimori аниме каталога - для лимита одной темы на странице
+    themes = anime.load_anime_themes()
+    themes = themes[themes["anime_id"].isin(item_ids)]
+    save_rerank(RERANK_ARTIFACTS, prequels, franchise_of, popularity, themes, RERANK, manifest)
     logger.info("правила ленты: приквелы у %s аниме, сохранено в %s", logs.num(len(prequels)), RERANK_ARTIFACTS)
 
 

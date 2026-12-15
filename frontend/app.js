@@ -67,18 +67,30 @@ function plural(n, one, few, many) {
 
 // ---------- лента ----------
 
+const PAGE_SIZE = 10;
+const MAX_SHOWN = 1000; // столько API принимает в shown
+
+// заход в ленту: что уже показано (следующие страницы его не повторяют), идёт ли загрузка, кончилась ли лента
 let feedRequest = 0;
+let shown = [];
+let loadingMore = false;
+let feedDone = false;
+let moreObserver = null;
 
 function feedBody() {
-  // записи со статусом Shikimori идут в модель, скрытые - только не показывать
+  // записи со статусом Shikimori идут в модель, скрытые - только не показывать; shown - уже показанное в этом заходе
   const listed = state.entries.filter((entry) => entry.status !== "hidden");
   const hidden = state.entries.filter((entry) => entry.status === "hidden");
   const entries = listed.map(({ anime_id, status, score, favourite }) => ({ anime_id, status, score, favourite }));
-  return { entries, exclude: hidden.map((entry) => entry.anime_id) };
+  return { entries, exclude: hidden.map((entry) => entry.anime_id), shown, k: PAGE_SIZE };
 }
 
+// лента с начала: после правки списка сбоку или при открытии страницы
 async function loadFeed() {
   const requestId = ++feedRequest;
+  shown = [];
+  feedDone = false;
+  loadingMore = false;
   const status = document.getElementById("status");
   const list = document.getElementById("feed");
   list.setAttribute("aria-busy", "true");
@@ -88,12 +100,53 @@ async function loadFeed() {
     if (requestId !== feedRequest) return; // пришёл ответ на устаревший запрос
     renderFeed(feed);
     status.textContent = "";
+    watchMore();
   } catch (error) {
     if (requestId !== feedRequest) return;
     status.textContent = `Не удалось получить ленту (${error.message}). Запущен ли API на ${API}?`;
   } finally {
     if (requestId === feedRequest) list.removeAttribute("aria-busy");
   }
+}
+
+// следующая страница: уже показанное остаётся, новая учитывает всё, что отмечено на карточках
+async function loadMore() {
+  if (loadingMore || feedDone || !shown.length) return;
+  const requestId = feedRequest;
+  loadingMore = true;
+  const more = document.getElementById("feed-more");
+  more.textContent = "Подбираем ещё…";
+  try {
+    const feed = await api("/feed", { method: "POST", body: JSON.stringify(feedBody()) });
+    if (requestId !== feedRequest) return; // лента уже начата заново
+    appendPage(feed);
+    more.textContent = feedDone ? "Это всё, что нашлось" : "";
+  } catch (error) {
+    if (requestId !== feedRequest) return;
+    more.textContent = `Не удалось подгрузить (${error.message})`;
+    feedDone = true; // не повторяем запрос в цикле; лента начнётся заново после правки списка
+  } finally {
+    if (requestId === feedRequest) {
+      loadingMore = false;
+      if (!feedDone) watchMore();
+    }
+  }
+}
+
+function setupInfiniteScroll() {
+  // метка под лентой: как только она близко к экрану - грузим следующую страницу
+  moreObserver = new IntersectionObserver((seen) => {
+    if (seen.some((item) => item.isIntersecting)) loadMore();
+  }, { rootMargin: "800px 0px" });
+  watchMore();
+}
+
+function watchMore() {
+  // наблюдатель сообщает только о смене «видно / не видно»: если метка так и осталась у экрана
+  // после новой страницы, заново начатое наблюдение сразу сообщит о ней ещё раз
+  const sentinel = document.getElementById("feed-more");
+  moreObserver.unobserve(sentinel);
+  moreObserver.observe(sentinel);
 }
 
 const KINDS = { tv: "Сериал", movie: "Фильм", ova: "OVA", ona: "ONA", special: "Спешл", tv_special: "Спешл" };
@@ -129,11 +182,24 @@ function renderCard(template, item) {
   card.querySelector(".feed-card__meta").textContent = describe(anime);
   card.querySelector(".feed-card__reason").textContent = item.reason;
 
-  // кнопки карточки ставят статус: досмотрел, в планы, бросил, скрыть
-  for (const button of card.querySelectorAll("[data-status]")) {
-    button.addEventListener("click", () => setEntry(anime, { status: button.dataset.status }));
+  // кнопки карточки ставят статус: карточка остаётся на месте, сигнал уйдёт в следующие страницы
+  const buttons = card.querySelectorAll("[data-status]");
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      setEntry(anime, { status: button.dataset.status }, false);
+      markCard(card, button.dataset.status);
+    });
   }
   return card;
+}
+
+function markCard(card, status) {
+  // отмеченная карточка тускнеет и подписывает статус; нажатая кнопка - нажата
+  card.classList.add("is-marked");
+  card.querySelector(".feed-card__mark").textContent = STATUS_LABELS[status];
+  for (const button of card.querySelectorAll("[data-status]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.status === status));
+  }
 }
 
 function renderFeed(feed) {
@@ -146,14 +212,24 @@ function renderFeed(feed) {
     : "пока без понравившегося";
 
   const list = document.getElementById("feed");
+  list.replaceChildren();
+  document.getElementById("feed-more").textContent = "";
+  appendPage(feed);
+}
+
+function appendPage(feed) {
+  // карточки страницы в конец ленты; короткая страница - кандидаты кончились
+  const list = document.getElementById("feed");
   const template = document.getElementById("card-template");
   const cards = feed.items.map((item) => renderCard(template, item));
-  list.replaceChildren(...cards);
+  list.append(...cards);
+  shown.push(...feed.items.map((item) => item.anime.anime_id));
+  feedDone = feed.items.length < PAGE_SIZE || shown.length >= MAX_SHOWN;
 }
 
 // ---------- список ----------
 
-function setEntry(anime, changes) {
+function setEntry(anime, changes, reload = true) {
   // запись обновляется на месте; новой записи по умолчанию - досмотрено без оценки
   const index = state.entries.findIndex((entry) => entry.anime_id === anime.anime_id);
   const base = index >= 0
@@ -164,7 +240,7 @@ function setEntry(anime, changes) {
   else state.entries.push(entry);
   saveState();
   renderEntries();
-  loadFeed();
+  if (reload) loadFeed();
 }
 
 function removeEntry(animeId) {
@@ -418,6 +494,7 @@ async function historyFromUrl() {
 async function start() {
   setupSearch();
   setupImport();
+  setupInfiniteScroll();
   try {
     await historyFromUrl();
   } catch (error) {

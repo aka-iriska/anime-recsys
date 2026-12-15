@@ -85,6 +85,11 @@
 .feed-card__actions .btn { padding: 0 var(--s-2); }
 
 /* пока лента обновляется, старые карточки чуть приглушены, а не пропадают */
+.feed-card__mark { display: none; margin: 0; font-size: var(--t-label); color: var(--muted); }
+.feed-card.is-marked .feed-card__mark { display: block; }
+.feed-card.is-marked .feed-card__poster { opacity: .5; }
+.feed-card__actions .btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.feed-more { min-height: 3rem; margin: var(--s-5) 0 0; font-size: var(--t-small); color: var(--muted); text-align: center; }
 .feed[aria-busy="true"] { opacity: .55; transition: opacity var(--m-out, 200ms) var(--m-ease, ease); }
 
 @media (max-width: 639px) {

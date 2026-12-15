@@ -49,6 +49,17 @@ def test_feed_respects_exclude_and_k(client):
     assert not set(again) & set(shown)
 
 
+def test_next_pages_do_not_repeat_shown(client):
+    """Страницы бесконечной ленты: каждая следующая - с уже показанным, без повторов и полной длины."""
+    shown = []
+    for _ in range(3):
+        page = client.post("/feed", json={"history": HISTORY, "shown": shown}).json()
+        ids = [item["anime"]["anime_id"] for item in page["items"]]
+        assert len(ids) == 10
+        assert not set(ids) & set(shown)
+        shown.extend(ids)
+
+
 def test_empty_history_gives_popular_feed(client):
     """Без истории возвращается популярная лента без ссылок на историю."""
     body = client.post("/feed", json={"history": []}).json()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -17,13 +17,14 @@ RANKER_ARTIFACTS = config.MODELS / "ranker_v0"  # CatBoost и данные ка�
 
 
 def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Series, popularity: pd.Series,
-                settings: RerankSettings, manifest: dict) -> None:
+                themes: pd.DataFrame, settings: RerankSettings, manifest: dict) -> None:
     """Сохраняет данные каталога и настройки, нужные правилам ленты в выдаче.
 
     :param path: Папка артефактов (создаётся, существующие файлы перезаписываются).
     :param prequels: anime_id → его прямые приквелы (franchise.load_prequels(catalog)).
     :param franchise_of: anime_id → франшиза для аниме каталога.
     :param popularity: anime_id → log(1 + число зрителей).
+    :param themes: Темы аниме каталога (anime.load_anime_themes): anime_id, theme_id.
     :param settings: Принятые настройки правил.
     :param manifest: Сводка сборки (дата, версия данных и т. п.).
     """
@@ -34,6 +35,7 @@ def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Seri
     pd.DataFrame(pairs, columns=["anime_id", "prequel_id"]).to_csv(path / "prequels.csv", index=False)
     franchise_of.rename_axis("anime_id").reset_index(name="franchise").to_csv(path / "franchise.csv", index=False)
     popularity.rename_axis("anime_id").reset_index(name="popularity").to_csv(path / "popularity.csv", index=False)
+    themes.to_csv(path / "themes.csv", index=False)
     with (path / "settings.json").open("w", encoding="utf-8") as handle:
         settings_dict = asdict(settings)
         json.dump(settings_dict, handle, ensure_ascii=False, indent=2)
@@ -49,12 +51,14 @@ class RerankRules:
     :cvar franchise_of: anime_id → франшиза.
     :cvar popularity: anime_id → log(1 + число зрителей) по всем пользователям.
     :cvar settings: Принятые настройки правил (длина ленты, лимит франшизы, штраф).
+    :cvar theme_of: anime_id → его темы Shikimori (для лимита одной темы); аниме без тем здесь нет.
     """
 
     prequels: dict[int, set[int]]
     franchise_of: pd.Series
     popularity: pd.Series
     settings: RerankSettings
+    theme_of: dict[int, frozenset[int]] = field(default_factory=dict)
 
 
 def load_rerank(path: Path) -> RerankRules:
@@ -72,7 +76,13 @@ def load_rerank(path: Path) -> RerankRules:
     with (path / "settings.json").open(encoding="utf-8") as handle:
         stored = json.load(handle)
     settings = RerankSettings(**stored)
-    return RerankRules(prequels=prequels, franchise_of=franchise_of, popularity=popularity, settings=settings)
+
+    # темы - по строке на пару «аниме, тема»
+    theme_table = pd.read_csv(path / "themes.csv")
+    theme_sets = theme_table.groupby("anime_id")["theme_id"].apply(frozenset)
+    theme_of = {int(anime_id): themes for anime_id, themes in theme_sets.items()}
+    return RerankRules(prequels=prequels, franchise_of=franchise_of, popularity=popularity, settings=settings,
+                       theme_of=theme_of)
 
 
 @dataclass(frozen=True)

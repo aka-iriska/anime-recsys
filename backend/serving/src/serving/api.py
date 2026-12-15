@@ -45,6 +45,7 @@ class FeedRequest(BaseModel):
     :cvar exclude: anime_id, которые нельзя показывать (скрытые).
     :cvar favourites: anime_id избранного (учитывается то, что есть среди позитивов).
     :cvar k: Длина ленты; не задана - принятая длина из настроек правил.
+    :cvar shown: anime_id, уже показанные на прошлых страницах ленты (бесконечная прокрутка).
     """
 
     entries: list[EntryIn] = Field(default_factory=list, max_length=5000)
@@ -52,6 +53,7 @@ class FeedRequest(BaseModel):
     exclude: list[int] = Field(default_factory=list, max_length=5000)
     favourites: list[int] = Field(default_factory=list, max_length=500)
     k: int | None = Field(default=None, ge=1, le=100)
+    shown: list[int] = Field(default_factory=list, max_length=1000)
 
 
 class ImportedEntryOut(BaseModel):
@@ -207,14 +209,17 @@ def request_signals(request: FeedRequest) -> feedback.UserSignals:
 
 @app.post("/feed")
 def feed(request: FeedRequest) -> FeedResponse:
-    """Лента по истории пользователя: retrieval (EASE или iALS) → CatBoost → правила ленты, с причинами показа.
+    """Страница ленты по истории пользователя: retrieval (EASE или iALS) → CatBoost → правила ленты, с причинами.
 
-    :param request: Список пользователя, исключения, избранное и длина ленты.
+    Следующая страница - тот же запрос с shown: всё, что уже показано в этом заходе.
+
+    :param request: Список пользователя, исключения, избранное, длина страницы и уже показанное.
     :returns: FeedResponse.
     """
     signals = request_signals(request)
     result = app.state.recommender.feed(signals.positives, exclude=signals.seen, favourites=signals.favourites,
-                                        k=request.k, negatives=signals.negatives, below_mean=signals.below_mean)
+                                        k=request.k, negatives=signals.negatives, below_mean=signals.below_mean,
+                                        shown=request.shown)
     items = []
     for item in result.items:
         out = FeedItemOut(anime=anime_out(item.card), score=item.score, reason=item.reason,

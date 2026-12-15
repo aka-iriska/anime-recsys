@@ -25,6 +25,7 @@ from serving.artifacts import (
 from serving.directory import AnimeCard, AnimeDirectory
 from serving.rerank import Candidates, FeedRules, rerank
 from serving.retrieval import Retrieval, load_retrieval
+from serving.tastes import group_history, taste_slots
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -69,7 +70,7 @@ class Recommender:
 
     Три стадии, как в офлайн-оценке (E09, E16): retrieval (iALS или EASE с априором MAL) отбирает
     RETRIEVAL.n_candidates кандидатов, CatBoost переставляет их по признакам пары (считаются только
-    по истории из запроса), правила ленты убирают продолжения без приквела, повторы франшиз и
+    по истории из запроса), правила ленты убирают продолжения без приквела, повторы франшиз и тем и
     сдвигают ленту от самых популярных аниме. Библиотек и кода обучения в выдаче нет.
     """
 
@@ -87,6 +88,11 @@ class Recommender:
         self.retrieval = retrieval
         self.item_ids = item_ids
         self.column_of = {int(a): i for i, a in enumerate(item_ids)}
+
+        # дата выхода каждого аниме и «сегодня» - для понижения давно вышедших продолжений
+        aired_on = anime.set_index("anime_id")["aired_on"]
+        self.aired_on = pd.to_datetime(aired_on, errors="coerce")
+        self.today = pd.Timestamp.today().normalize()
 
         # ranking и правила ленты
         self.ranker = ranker
@@ -266,14 +272,99 @@ class Recommender:
         closest = np.clip(closest, 0.0, None)
         return self.negative_weight * closest
 
+    def sequel_penalty(self, anime_ids: np.ndarray, history_ids: list[int]) -> np.ndarray:
+        """Понижение давно вышедших продолжений досмотренного (E19).
+
+        Давно вышедшее продолжение, которого нет в списке, - слабый негатив: пользователь успел бы его
+        посмотреть (отзыв друзей, этап 2).
+
+        :param anime_ids: anime_id кандидатов.
+        :param history_ids: anime_id позитивов из каталога.
+        :returns: Понижение формы (len(anime_ids),) в единицах стандартного отклонения.
+        """
+        settings = self.rules.settings
+        penalty = np.zeros(len(anime_ids))
+        if settings.stale_sequel_weight == 0:
+            return penalty
+        history = set(history_ids)
+
+        for i, anime_id in enumerate(anime_ids.tolist()):
+            # только продолжения досмотренного
+            watched_prequels = self.rules.prequels.get(anime_id, set()) & history
+            if not watched_prequels:
+                continue
+
+            # давно вышло, а в списке его нет
+            aired = self.aired_on.get(anime_id)
+            age_years = (self.today - aired).days / 365.25 if pd.notna(aired) else 0.0
+            if age_years >= settings.stale_sequel_years:
+                penalty[i] = settings.stale_sequel_weight
+        return penalty
+
+    def history_tastes(self, history_ids: list[int], taste_count: int) -> np.ndarray:
+        """Делит историю на вкусы - группы похожего по retrieval (serving.tastes).
+
+        Вкусов не больше taste_count и в среднем не меньше RERANK.min_taste_size аниме на вкус.
+
+        :param history_ids: anime_id позитивов из каталога.
+        :param taste_count: Наибольшее число вкусов.
+        :returns: Вкус каждого аниме истории, форма (len(history_ids),); все нули, если вкус один
+            (в том числе при taste_count = 0).
+        """
+        n_groups = min(taste_count, len(history_ids) // self.rules.settings.min_taste_size)
+        if n_groups < 2:
+            return np.zeros(len(history_ids), dtype=int)
+
+        # близость аниме истории друг к другу и группы вокруг центров
+        columns = [self.column_of[a] for a in history_ids]
+        similarity = self.retrieval.similarity(columns, columns)
+        return group_history(similarity, n_groups)
+
+    def candidate_tastes(self, anime_ids: np.ndarray, history_ids: list[int], tastes: np.ndarray) -> np.ndarray:
+        """Вкус каждого кандидата - вкус аниме истории, из-за которого он в ленте (то же, что в причине показа).
+
+        :param anime_ids: anime_id кандидатов.
+        :param history_ids: anime_id позитивов из каталога.
+        :param tastes: Результат history_tastes.
+        :returns: Вкус каждого кандидата, форма (len(anime_ids),).
+        """
+        position_of = {anime_id: i for i, anime_id in enumerate(history_ids)}
+        result = []
+        for anime_id in anime_ids.tolist():
+            _, source = self.explain(anime_id, history_ids)
+            result.append(tastes[position_of[source]])
+        return np.array(result, dtype=int)
+
+    def page_taste_slots(self, history_tastes: np.ndarray, history_ids: list[int], shown: list[int], k: int) -> np.ndarray:
+        """Места вкусов на этой странице: доля от всех показанных мест минус уже занятое на прошлых страницах.
+
+        :param history_tastes: Результат history_tastes.
+        :param history_ids: anime_id позитивов из каталога.
+        :param shown: anime_id, показанные на прошлых страницах.
+        :param k: Длина страницы.
+        :returns: Мест на вкус, форма (число вкусов,).
+        """
+        sizes = np.bincount(history_tastes)
+        shown_ids = np.array(self.catalog_history(shown), dtype=int)
+
+        # места вкусов на всю ленту до конца этой страницы
+        total = taste_slots(sizes, k + len(shown_ids))
+
+        # сколько каждый вкус уже занял на прошлых страницах
+        shown_tastes = self.candidate_tastes(shown_ids, history_ids, history_tastes)
+        used = np.bincount(shown_tastes, minlength=len(sizes))
+        return np.clip(total - used, 0, None)
+
     def feed_rules(self, popularity_weight: float) -> FeedRules:
         """Правила ленты из артефактов с заданной силой штрафа за популярность.
 
         :param popularity_weight: Сила штрафа за популярность (0 в популярной ленте).
         :returns: FeedRules.
         """
+        settings = self.rules.settings
         return FeedRules(franchise_of=self.rules.franchise_of, prequels=self.rules.prequels,
-                         max_per_franchise=self.rules.settings.max_per_franchise, popularity_weight=popularity_weight)
+                         max_per_franchise=settings.max_per_franchise, popularity_weight=popularity_weight,
+                         theme_of=self.rules.theme_of, max_per_theme=settings.max_per_theme)
 
     def popular_feed(self, banned: set[int], k: int, completed: Iterable[int] = (),
                      negatives: Iterable[int] = ()) -> Feed:
@@ -307,8 +398,13 @@ class Recommender:
         return Feed(items=items, strategy=POPULAR, history_used=0)
 
     def feed(self, history: Iterable[int], exclude: Iterable[int] = (), favourites: Iterable[int] = (),
-             k: int | None = None, negatives: Iterable[int] = (), below_mean: Iterable[int] = ()) -> Feed:
-        """Лента пользователя: retrieval → CatBoost → правила ленты.
+             k: int | None = None, negatives: Iterable[int] = (), below_mean: Iterable[int] = (),
+             shown: Iterable[int] = ()) -> Feed:
+        """Лента пользователя (одна страница): retrieval → CatBoost → правила ленты.
+
+        Следующая страница бесконечной ленты - тот же вызов с shown = всё уже показанное в этом заходе:
+        показанное не повторяется, кандидаты retrieval берутся глубже, квоты по вкусам считаются
+        по всем показанным местам, а не по одной странице.
 
         :param history: anime_id позитивов (по ним строятся кандидаты и признаки пары).
         :param exclude: Ещё anime_id, которые нельзя показывать (смотрю, в планах, скрытые).
@@ -317,13 +413,15 @@ class Recommender:
         :param negatives: anime_id явных негативов (брошено, низкая оценка): их не показываем,
             похожее на них понижаем.
         :param below_mean: anime_id с оценкой ниже средней пользователя (feedback.UserSignals.below_mean).
+        :param shown: anime_id, уже показанные на прошлых страницах ленты.
         :returns: Feed: позиции по порядку показа с причинами.
         """
         k = k or self.rules.settings.feed_length
         history = [int(a) for a in history]
         negatives = [int(a) for a in negatives]
+        shown = [int(a) for a in shown]
         history_ids = self.catalog_history(history)
-        banned = set(history) | set(negatives) | {int(a) for a in exclude}
+        banned = set(history) | set(negatives) | set(shown) | {int(a) for a in exclude}
         logger.debug("история: %d аниме, из каталога %d, негативов %d, нельзя показывать %d",
                      len(history), len(history_ids), len(negatives), len(banned))
         if not history_ids:
@@ -340,7 +438,15 @@ class Recommender:
         anime_ids = data["anime_id"].to_numpy()
         popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()
         penalty = self.negative_penalty(anime_ids, negatives)
+        penalty = penalty + self.sequel_penalty(anime_ids, history_ids)
         candidates = Candidates(anime_ids, scores, popularity, penalty)
+
+        # квоты по вкусам истории: каждый вкус получает места ленты по своему размеру
+        history_tastes = self.history_tastes(history_ids, self.rules.settings.taste_count)
+        if history_tastes.max() > 0:
+            tastes = self.candidate_tastes(anime_ids, history_ids, history_tastes)
+            slots = self.page_taste_slots(history_tastes, history_ids, shown, k)
+            candidates = Candidates(anime_ids, scores, popularity, penalty, tastes, slots)
         rules = self.feed_rules(popularity_weight=self.rules.settings.popularity_weight)
         feed_ids = rerank(candidates, set(history_ids), rules, k=k)
 
