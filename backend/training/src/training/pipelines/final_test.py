@@ -9,7 +9,7 @@ import pandas as pd
 from core import logs
 from core.settings import RERANK, RETRIEVAL
 from training.evaluation import protocol, stats
-from training.interactions.matrix import build_histories, build_train_matrix
+from training.interactions.matrix import build_histories
 from training.ranking import dataset as rd
 from training.ranking import model as rk
 from training.reranking import evaluate as rerank_eval
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 GROUP = "test"
 K = RERANK.feed_length  # длина ленты
-STAGES = ["популярность", "retrieval", "CatBoost", "CatBoost + re-ranking"]  # retrieval - RETRIEVAL.model
+STAGES = ["популярность", "retrieval", "CatBoost", "CatBoost + re-ranking"]  # retrieval - EASE с априором MAL
 EMPTY = np.array([], dtype=int)
 
 
@@ -50,7 +50,7 @@ def top_k(rankings: dict[int, np.ndarray]) -> dict[int, np.ndarray]:
 
 
 def retrieval_stage(ranker: protocol.Ranker, context: rerank_eval.RerankContext) -> StageResult:
-    """Лента модели retrieval по всему каталогу (без ranking): популярность, iALS или EASE.
+    """Лента модели retrieval по всему каталогу (без ranking): популярность или EASE.
 
     :param ranker: Функция ranker(user_id, candidates).
     :param context: rerank_eval.load_context("test").
@@ -65,7 +65,7 @@ def retrieval_stage(ranker: protocol.Ranker, context: rerank_eval.RerankContext)
 
 
 def retrieval_ranker(context: rerank_eval.RerankContext) -> protocol.Ranker:
-    """Ранжер итогового retrieval (RETRIEVAL.model), обученного на train: те же баллы, что в выдаче.
+    """Ранжер итогового retrieval (EASE с априором MAL), обученного на train: те же баллы, что в выдаче.
 
     :param context: rerank_eval.load_context("test").
     :returns: Функция ranker(user_id, candidates).
@@ -101,8 +101,8 @@ def ranking_stages(context: rerank_eval.RerankContext) -> tuple[StageResult, Sta
 
     # кандидаты retrieval для test-пользователей и их признаки
     inputs = rk.load_ranking_inputs()
-    matrix, _, item_ids = build_train_matrix(inputs.table, context.catalog)
-    fit_fold = rd.make_fitter(RETRIEVAL.model, inputs.table, matrix, item_ids)
+    item_ids = np.sort(context.catalog)
+    fit_fold = rd.ease_fitter(inputs.table, item_ids)
     candidates, _ = rd.build_eval_candidates(inputs.table, fit_fold, item_ids, GROUP)
     features = rk.assemble_features(candidates, inputs.table, item_ids, inputs.users, GROUP)
     scored = rk.score_split(model, features, columns, GROUP)

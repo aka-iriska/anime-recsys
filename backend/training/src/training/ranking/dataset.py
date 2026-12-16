@@ -9,8 +9,6 @@ from typing import Callable
 
 import numpy as np
 import pandas as pd
-from implicit.cpu.als import AlternatingLeastSquares
-from scipy.sparse import csr_matrix
 
 from core import config, logs
 from core.catalog import franchise
@@ -20,7 +18,7 @@ from core.validation import require
 from training.evaluation import protocol
 from training.interactions import split, store
 from training.interactions.matrix import build_histories, build_train_matrix
-from training.retrieval import als, ease_mal
+from training.retrieval import ease_mal
 
 OUTPUT = config.RANKING_DATA
 EMPTY = np.array([], dtype=int)
@@ -68,7 +66,7 @@ def eligible_train_users(table: pd.DataFrame, train_users: np.ndarray) -> tuple[
     # все строки train-пользователей (любой статус), в фиксированном порядке для воспроизводимости
     train = table[table["split"] == "train"]
 
-    # примеры для CatBoost дают только пользователи сайта ленты (MAL участвует лишь в iALS)
+    # примеры для CatBoost дают только пользователи сайта ленты (MAL участвует лишь в retrieval)
     train = store.feed_rows(train)
     train = train.sort_values(["user_id", "anime_id"])
     by_user = {}
@@ -260,7 +258,7 @@ def candidate_rows(group: str, fold: int, user_id: int, top: np.ndarray, scores:
     :param fold: Номер части для train, -1 для val.
     :param user_id: Пользователь.
     :param top: Индексы кандидатов (номера столбцов матрицы), по убыванию балла.
-    :param scores: Баллы iALS для top.
+    :param scores: Баллы retrieval для top.
     :param target: Индексы спрятанных ответов пользователя.
     :param item_ids: Отсортированные anime_id каталога.
     :returns: DataFrame из len(top) строк: group, fold, user_id, anime_id, retrieval_score,
@@ -282,46 +280,6 @@ def candidate_rows(group: str, fold: int, user_id: int, top: np.ndarray, scores:
         "retrieval_rank": ranks,
         "label": labels,
     })
-
-
-def fit_without(matrix: csr_matrix, rows_out: np.ndarray) -> AlternatingLeastSquares:
-    """iALS, обученный на всех строках матрицы, кроме rows_out.
-
-    Для train-части это пользователи части (для них модель должна быть «новой», как для
-    val-пользователей); для val - пустой список: val-пользователей в матрице и так нет.
-
-    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
-    :param rows_out: Номера строк, которые модель не должна видеть.
-    :returns: Обученная модель (als.fit_als с RETRIEVAL.factors).
-    """
-    keep = np.ones(matrix.shape[0], dtype=bool)
-    keep[rows_out] = False
-    n_kept = logs.num(keep.sum())
-    n_rows = logs.num(matrix.shape[0])
-    logger.debug("iALS учится на %s строках матрицы из %s", n_kept, n_rows)
-    confidence = als.build_confidence_matrix(matrix[keep])
-    return als.fit_als(confidence, RETRIEVAL.factors)
-
-
-def ials_fitter(matrix: csr_matrix, n_items: int) -> FoldFitter:
-    """Retrieval iALS: модель без пользователей части, вектор пользователя - по его позитивам.
-
-    :param matrix: Матрица (n_users, n_items) из build_train_matrix.
-    :param n_items: Число аниме в каталоге.
-    :returns: FoldFitter.
-    """
-    def fit_fold(users_out: list[UserSplit]) -> Scorer:
-        # iALS без строк пользователей части
-        rows_out = np.array([user.row for user in users_out], dtype=int)
-        model = fit_without(matrix, rows_out)
-
-        def score_user(user: UserSplit) -> np.ndarray:
-            # тот же шаг, что в ленте iALS
-            return als.score_items(model, user.input_positive, n_items)
-
-        return score_user
-
-    return fit_fold
 
 
 def ease_fitter(table: pd.DataFrame, item_ids: np.ndarray) -> FoldFitter:
@@ -375,9 +333,9 @@ def build_train_candidates(fit_fold: FoldFitter, item_ids: np.ndarray, users: di
     """Кандидаты для train-пользователей: retrieval для каждой части обучен без неё.
 
     Обучая retrieval без части, мы делаем её пользователей новыми для модели, как val-пользователи для итоговой модели.
-    Стоимость: RANKING.n_folds обучений (iALS - секунды, EASE - десятки секунд) и баллы на пользователя.
+    Стоимость: RANKING.n_folds обучений EASE (десятки секунд на часть) и баллы на пользователя.
 
-    :param fit_fold: ials_fitter или ease_fitter.
+    :param fit_fold: ease_fitter.
     :param item_ids: Отсортированные anime_id каталога.
     :param users: Результат split_train_users.
     :returns: DataFrame кандидатов всех train-пользователей (см. candidate_rows).
@@ -422,7 +380,7 @@ def build_eval_candidates(table: pd.DataFrame,
     """Кандидаты для val (или test): retrieval обучен на всех train-пользователях.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
-    :param fit_fold: ials_fitter или ease_fitter.
+    :param fit_fold: ease_fitter.
     :param item_ids: Отсортированные anime_id каталога.
     :param group: "val" или "test".
     :returns: (кандидаты, число спрятанных ответов на пользователя).
@@ -457,32 +415,16 @@ def build_eval_candidates(table: pd.DataFrame,
     return candidates, n_targets
 
 
-def make_fitter(model: str, table: pd.DataFrame, matrix: csr_matrix, item_ids: np.ndarray) -> FoldFitter:
-    """Retrieval по названию из настроек.
+def build() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Собирает кандидатов EASE с MAL для train (по частям) и val.
 
-    :param model: "ials" или "ease_mal" (RETRIEVAL.model).
-    :param table: Таблица взаимодействий.
-    :param matrix: Матрица (n_users, n_items) из build_train_matrix (нужна iALS).
-    :param item_ids: Отсортированные anime_id каталога.
-    :returns: FoldFitter.
-    """
-    require(model in ("ials", "ease_mal"), f"Unknown retrieval model: {model}")
-    if model == "ease_mal":
-        return ease_fitter(table, item_ids)
-    return ials_fitter(matrix, len(item_ids))
-
-
-def build(model: str = RETRIEVAL.model) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Собирает кандидатов для train (по частям) и val.
-
-    :param model: Retrieval: "ials" или "ease_mal".
     :returns: (candidates, targets): кандидаты всех пользователей и число спрятанных ответов
         у каждого.
     """
-    # данные протокола и матрица train-пользователей
+    # данные протокола и train-пользователи
     table, catalog = store.load_interactions()
-    matrix, train_users, item_ids = build_train_matrix(table, catalog)
-    fit_fold = make_fitter(model, table, matrix, item_ids)
+    _, train_users, item_ids = build_train_matrix(table, catalog)
+    fit_fold = ease_fitter(table, item_ids)
 
     # train: делим на части, прячем часть просмотров, кандидаты от retrieval без своей части
     users = split_train_users(table, item_ids, train_users)
@@ -520,17 +462,16 @@ def recall_of_candidates(candidates: pd.DataFrame, targets: pd.DataFrame) -> pd.
     return found.groupby(["group", "fold"])["recall"].mean()
 
 
-def main(model: str = RETRIEVAL.model, output: Path = OUTPUT) -> None:
-    """Строит датасет, печатает сводку и сохраняет в output (не перезаписывает).
+def main(output: Path = OUTPUT) -> None:
+    """Строит датасет EASE с MAL, печатает сводку и сохраняет в output (не перезаписывает).
 
-    :param model: Retrieval: "ials" или "ease_mal".
     :param output: Папка датасета.
     """
     if output.exists():
         raise FileExistsError(f"Output already exists; nothing was overwritten: {output}")
 
     # сборка датасета и проверка на утечку
-    candidates, targets = build(model)
+    candidates, targets = build()
     recall = recall_of_candidates(candidates, targets)
 
     # сводка для печати и manifest.json
@@ -543,7 +484,7 @@ def main(model: str = RETRIEVAL.model, output: Path = OUTPUT) -> None:
     for (group, fold), value in recall.items():
         recall_by_group_fold[f"{group}/{fold}"] = round(float(value), 4)
     summary = {
-        "retrieval_model": model,
+        "retrieval_model": "ease_mal",
         "rows": len(candidates),
         "users_train": int(users_train),
         "users_val": int(users_val),

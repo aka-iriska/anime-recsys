@@ -9,7 +9,6 @@ dependencies = [
     "numpy>=2.5.3",
     "pandas>=3.0.6",
     "catboost>=1.2.10",
-    "implicit>=0.7.3",
     "scipy>=1.18.1",
     "huggingface-hub>=2.4.0",
     "optuna>=5.0.0",

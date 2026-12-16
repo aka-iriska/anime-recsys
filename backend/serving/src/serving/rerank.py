@@ -54,17 +54,12 @@ class Candidates:
     :cvar popularity: Популярность каждого кандидата (log(1 + число зрителей)), форма (n,).
     :cvar penalty: Понижение каждого кандидата за близость к негативам пользователя в единицах
         стандартного отклонения, форма (n,); None - без понижения.
-    :cvar tastes: Вкус истории, к которому относится каждый кандидат (serving.tastes), форма (n,);
-        None - без квот по вкусам.
-    :cvar taste_slots: Сколько мест ленты у каждого вкуса (serving.tastes.taste_slots).
     """
 
     anime_ids: np.ndarray
     scores: np.ndarray
     popularity: np.ndarray
     penalty: np.ndarray | None = None
-    tastes: np.ndarray | None = None
-    taste_slots: np.ndarray | None = None
 
     def subset(self, mask: np.ndarray) -> Candidates:
         """Только кандидаты, отмеченные маской.
@@ -73,8 +68,7 @@ class Candidates:
         :returns: Candidates той же структуры.
         """
         penalty = None if self.penalty is None else self.penalty[mask]
-        tastes = None if self.tastes is None else self.tastes[mask]
-        return Candidates(self.anime_ids[mask], self.scores[mask], self.popularity[mask], penalty, tastes, self.taste_slots)
+        return Candidates(self.anime_ids[mask], self.scores[mask], self.popularity[mask], penalty)
 
 
 @dataclass(frozen=True)
@@ -113,9 +107,8 @@ def final_scores(candidates: Candidates, popularity_weight: float) -> np.ndarray
 
 
 def pick_with_limits(order: np.ndarray, franchises: np.ndarray, k: int, max_per_franchise: int | None,
-                     tastes: np.ndarray | None = None, taste_slots: np.ndarray | None = None,
                      themes: list[frozenset[int]] | None = None, max_per_theme: int | None = None) -> list[int]:
-    """Первые k позиций по порядку: не больше max_per_franchise из одной франшизы, мест вкуса и max_per_theme одной темы.
+    """Первые k позиций по порядку: не больше max_per_franchise из одной франшизы и max_per_theme одной темы.
 
     Аниме с несколькими темами занимает место в каждой своей теме. Если с лимитами не набралось
     k позиций, лента добирается отложенными, лучшими первыми.
@@ -124,8 +117,6 @@ def pick_with_limits(order: np.ndarray, franchises: np.ndarray, k: int, max_per_
     :param franchises: Франшиза каждого кандидата.
     :param k: Длина ленты.
     :param max_per_franchise: Лимит франшизы; None - без ограничения.
-    :param tastes: Вкус каждого кандидата; None - без квот по вкусам.
-    :param taste_slots: Мест ленты у каждого вкуса.
     :param themes: Темы каждого кандидата; None - без лимита тем.
     :param max_per_theme: Лимит одной темы; None - без ограничения.
     :returns: Номера выбранных кандидатов по порядку показа.
@@ -133,34 +124,27 @@ def pick_with_limits(order: np.ndarray, franchises: np.ndarray, k: int, max_per_
     feed = []
     skipped = []
     shown_per_franchise = {}
-    shown_per_taste = {}
     shown_per_theme = {}
     for i in order:
         if len(feed) == k:
             break
         name = franchises[i]
-        taste = None if tastes is None else int(tastes[i])
         own_themes = () if themes is None else themes[i]
 
         # эта франшиза уже набрала свой лимит
         franchise_full = max_per_franchise is not None and shown_per_franchise.get(name, 0) >= max_per_franchise
 
-        # этот вкус уже занял свои места
-        taste_full = taste is not None and shown_per_taste.get(taste, 0) >= taste_slots[taste]
-
         # хотя бы одна тема кандидата уже набрала свой лимит
         theme_full = max_per_theme is not None and any(shown_per_theme.get(t, 0) >= max_per_theme for t in own_themes)
 
         # упёрлись в какой-то лимит - откладываем и берём следующего кандидата
-        if franchise_full or taste_full or theme_full:
+        if franchise_full or theme_full:
             skipped.append(i)
             continue
 
-        # кандидат в ленте: считаем его франшизу, вкус и темы
+        # кандидат в ленте: считаем его франшизу и темы
         feed.append(i)
         shown_per_franchise[name] = shown_per_franchise.get(name, 0) + 1
-        if taste is not None:
-            shown_per_taste[taste] = shown_per_taste.get(taste, 0) + 1
         for theme in own_themes:
             shown_per_theme[theme] = shown_per_theme.get(theme, 0) + 1
 
@@ -176,8 +160,8 @@ def rerank(candidates: Candidates, completed: set[int], rules: FeedRules, k: int
     Шаги: (1) убираем продолжения без досмотренного приквела; (2) итоговый балл -
     стандартизованный балл ranking минус popularity_weight × стандартизованная популярность
     минус понижение за близость к негативам; (3) идём по убыванию итогового балла и пропускаем
-    аниме сверх max_per_franchise из одной франшизы, сверх мест своего вкуса истории (если у
-    кандидатов заданы вкусы) и сверх max_per_theme одной темы Shikimori; (4) если лента так и не набрала k, добираем пропущенными по лимитам
+    аниме сверх max_per_franchise из одной франшизы и сверх max_per_theme одной темы Shikimori;
+    (4) если лента так и не набрала k, добираем пропущенными по лимитам
     (правило о приквелах не ослабляем). По умолчанию -
     принятая настройка core.settings.RERANK (E08).
 
@@ -197,9 +181,8 @@ def rerank(candidates: Candidates, completed: set[int], rules: FeedRules, k: int
     final = final_scores(candidates, rules.popularity_weight)
     order = np.argsort(-final, kind="stable")
 
-    # 3-4. по убыванию балла с лимитами франшизы, вкуса и темы
+    # 3-4. по убыванию балла с лимитами франшизы и темы
     franchises = rules.franchise_of.reindex(candidates.anime_ids).to_numpy()
     themes = [rules.theme_of.get(int(anime_id), frozenset()) for anime_id in candidates.anime_ids]
-    feed = pick_with_limits(order, franchises, k, rules.max_per_franchise, candidates.tastes, candidates.taste_slots,
-                            themes, rules.max_per_theme)
+    feed = pick_with_limits(order, franchises, k, rules.max_per_franchise, themes, rules.max_per_theme)
     return candidates.anime_ids[np.array(feed, dtype=int)]
