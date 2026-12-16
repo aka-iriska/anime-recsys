@@ -6,10 +6,10 @@ import numpy as np
 import pandas as pd
 
 from core import logs
-from core.settings import EASE
-from serving.retrieval import EaseParams, EaseRetrieval
-from training.interactions import store
-from training.retrieval import ease_mal
+from serving.candidates import EaseParams, EaseRetrieval
+from training.s1_protocol import store
+from training.s2_candidates import mal_prior
+from training.s2_candidates.config import EASE
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -23,8 +23,8 @@ def fit_ease_retrieval(table: pd.DataFrame, rows: pd.DataFrame, item_ids: np.nda
     :param item_ids: Отсортированные anime_id каталога.
     :returns: EaseRetrieval.
     """
-    prior = ease_mal.fit_mal_prior(table, item_ids)
-    weights = ease_mal.fit(rows, item_ids, prior)
+    prior = mal_prior.fit_mal_prior(table, item_ids)
+    weights = mal_prior.fit(rows, item_ids, prior)
     params = EaseParams(negative_weight=EASE.negative_weight)
     logger.info("EASE: пользователей сайта ленты %s", logs.num(rows["user_id"].nunique()))
     return EaseRetrieval(weights, params)

@@ -6,15 +6,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from core import logs
 from core.settings import RERANK, RETRIEVAL
-from training.evaluation import protocol, stats
-from training.interactions.matrix import build_histories
-from training.ranking import dataset as rd
-from training.ranking import model as rk
-from training.reranking import evaluate as rerank_eval
-from training.retrieval import popularity
-from training.retrieval.final import fit_retrieval
+from training.s1_protocol import protocol, stats
+from training.s1_protocol.matrix import build_histories
+from training.s2_candidates import popularity
+from training.s2_candidates.fit import fit_retrieval
+from training.s3_ranker import dataset as rd
+from training.s3_ranker import model as rk
+from training.s4_rerank import evaluate as rerank_eval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -178,7 +177,7 @@ def stage_table(results: dict[str, StageResult], criterion: rerank_eval.Criterio
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
-def main() -> None:
+def run_final_test() -> None:
     """Один раз считает все стадии на test и печатает итоговую таблицу."""
     results = evaluate_stages()
     context = rerank_eval.load_context(GROUP)
@@ -187,9 +186,3 @@ def main() -> None:
     rounded = table.round(4)
     print(f"test: пользователей {len(context.cases)}; критерий ndcg@{K} >= {criterion.ndcg_min:.3f}, coverage@{K} >= {criterion.coverage_min:.3f}")
     print(rounded.to_string())
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

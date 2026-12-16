@@ -8,12 +8,12 @@ import pandas as pd
 
 from core import logs
 from core.catalog import franchise
-from core.settings import EVALUATION, RERANK
+from core.settings import RERANK
 from serving.rerank import Candidates, FeedRules, allowed_by_prequel, rerank
-from training.evaluation import protocol, stats
-from training.interactions import store
-from training.ranking import model as rk
-from training.retrieval import popularity
+from training.s1_protocol import protocol, stats, store
+from training.s1_protocol.config import EVALUATION
+from training.s2_candidates import popularity
+from training.s3_ranker import model as rk
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -324,7 +324,7 @@ def sweep(scored: pd.DataFrame, context: RerankContext, criterion: Criterion,
     return result
 
 
-def main() -> None:
+def sweep_rules() -> None:
     """Обучает CatBoost, проходит сетку правил на val и печатает таблицу."""
     data, columns = rk.prepare()
     context = load_context()
@@ -334,9 +334,3 @@ def main() -> None:
     rounded = table.round(4)
     print(f"критерий: ndcg@{K} >= {criterion.ndcg_min:.3f}, coverage@{K} >= {criterion.coverage_min:.3f}")
     print(rounded.to_string(index=False))
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

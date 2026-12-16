@@ -11,9 +11,9 @@ from core.catalog import franchise
 from core.catalog.rules import build_catalog, restrict_to_catalog
 from core.settings import PROTOCOL, as_manifest
 from core.validation import require
-from training.ingestion import mal
-from training.interactions.labels import add_above_mean, mark_positives
-from training.interactions.split import (
+from training.s0_data import mal
+from training.s1_protocol.labels import add_above_mean, mark_positives
+from training.s1_protocol.split import (
     SPLITS,
     TARGET_SPLITS,
     VISIBLE_SPLITS,
@@ -275,7 +275,7 @@ def eval_users_below_min(table: pd.DataFrame) -> int:
     return int((positives < PROTOCOL.min_positives_per_user).sum())
 
 
-def main() -> None:
+def build_interactions() -> None:
     """Собирает config.INTERACTIONS: типы и флаги, разбиение, каталог по train, проверки.
 
     Не перезаписывает существующий config.INTERACTIONS: при его наличии бросает FileExistsError.
@@ -323,9 +323,3 @@ def main() -> None:
     summary_text = json.dumps(summary, ensure_ascii=False, indent=2)
     print(summary_text)
     print(f"Built {config.INTERACTIONS}")
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

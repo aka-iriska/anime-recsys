@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from core.settings import RETRIEVAL
-from training.ranking import dataset as rd
+from training.s3_ranker import dataset as rd
 
 
 def test_top_candidates_skip_known_and_keep_scores():

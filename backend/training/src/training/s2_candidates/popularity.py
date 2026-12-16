@@ -3,11 +3,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from core import logs
 from core.config import SEED
-from training.evaluation import protocol
-from training.evaluation.protocol import Ranker
-from training.interactions import store
+from training.s1_protocol import protocol, store
+from training.s1_protocol.protocol import Ranker
 
 
 def item_popularity(completed: pd.DataFrame) -> pd.Series:
@@ -68,7 +66,7 @@ def make_popularity_ranker(scores: pd.Series) -> Ranker:
     return ranker
 
 
-def main(group: str = "val") -> None:
+def report_baselines(group: str = "val") -> None:
     """Считает метрики случайного и популярного ранжеров на выбранной группе.
 
     :param group: 'val' или 'test'.
@@ -90,9 +88,3 @@ def main(group: str = "val") -> None:
     print(f"group={group}, users={len(cases)}, catalog={len(catalog)}")
     rounded = results.round(4)
     print(rounded.to_string())
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

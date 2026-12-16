@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from core import config, logs
+from core import config
 
 ROOT = config.ROOT
 RAW = ROOT / "data" / "raw"
@@ -399,7 +399,7 @@ def write_manifest(counts: dict[str, int]) -> None:
         handle.write("\n")
 
 
-def main() -> None:
+def build_dataset() -> None:
     """Собирает все таблицы shikimori_v1 и manifest.json.
 
     Не перезаписывает существующий OUTPUT: при его наличии бросает FileExistsError.
@@ -436,9 +436,3 @@ def main() -> None:
     counts_text = json.dumps(counts, ensure_ascii=False, indent=2)
     print(counts_text)
     print(f"Built {OUTPUT}")
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

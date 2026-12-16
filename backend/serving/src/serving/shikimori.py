@@ -6,7 +6,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from core.feedback import STATUSES
+from core.labels import STATUSES
 from serving.settings import ServerSettings
 
 
@@ -24,7 +24,7 @@ class ImportedRate:
 
     :cvar anime_id: Аниме.
     :cvar title: Русское название, иначе латиницей.
-    :cvar status: Один из core.feedback.STATUSES.
+    :cvar status: Один из core.labels.STATUSES.
     :cvar score: Оценка 0-10.
     """
 

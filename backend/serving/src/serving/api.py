@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from core import feedback, logs
+from core import labels, logs
 from serving import shikimori
 from serving.directory import AnimeCard
 from serving.recommender import Recommender
@@ -36,7 +36,7 @@ class EntryIn(BaseModel):
 class FeedRequest(BaseModel):
     """Запрос ленты: список пользователя со статусами и оценками.
 
-    Записи entries раскладываются по политике меток core.feedback: позитивы строят вектор и
+    Записи entries раскладываются по политике меток core.labels: позитивы строят вектор и
     признаки, негативы понижают похожее, остальное только не показывается. Поля history,
     exclude и favourites - простой вариант без статусов (ссылка ?history=..., старые клиенты).
 
@@ -190,21 +190,21 @@ def info() -> dict:
     return {"artifacts": recommender.manifests, "rerank": recommender.rules.settings}
 
 
-def request_signals(request: FeedRequest) -> feedback.UserSignals:
+def request_signals(request: FeedRequest) -> labels.UserSignals:
     """Сигналы пользователя из запроса: записи по политике меток плюс поля без статусов.
 
     :param request: Запрос ленты.
     :returns: UserSignals: позитивы, негативы, всё, что не показывать, избранное.
     """
-    entries = [feedback.ListEntry(e.anime_id, e.status, e.score, e.favourite) for e in request.entries]
-    signals = feedback.split_entries(entries)
+    entries = [labels.ListEntry(e.anime_id, e.status, e.score, e.favourite) for e in request.entries]
+    signals = labels.split_entries(entries)
 
     # поля без статусов: history - позитивы, exclude - только не показывать
     positives = signals.positives + [a for a in request.history if a not in signals.seen]
     seen = signals.seen | set(request.history) | set(request.exclude)
     favourites = signals.favourites + list(request.favourites)
-    return feedback.UserSignals(positives=positives, negatives=signals.negatives, seen=seen, favourites=favourites,
-                                below_mean=signals.below_mean)
+    return labels.UserSignals(positives=positives, negatives=signals.negatives, seen=seen, favourites=favourites,
+                              below_mean=signals.below_mean)
 
 
 @app.post("/feed")

@@ -7,11 +7,12 @@ import numpy as np
 import pandas as pd
 
 from core import logs
-from core.feedback import below_mean_mask
-from core.settings import EASE, PROTOCOL
-from training.interactions import store
-from training.interactions.matrix import build_matrix
-from training.retrieval import ease
+from core.labels import below_mean_mask
+from core.settings import PROTOCOL
+from training.s1_protocol import store
+from training.s1_protocol.matrix import build_matrix
+from training.s2_candidates import ease
+from training.s2_candidates.config import EASE
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pandas as pd
 
-from core import feedback, logs
+from core import labels, logs
 from core.catalog import franchise
 from serving.artifacts import (
     RANKER_ARTIFACTS,
@@ -15,11 +15,10 @@ from serving.artifacts import (
     load_ranker,
     load_rerank,
 )
+from serving.candidates import load_retrieval
 from serving.recommender import Recommender
-from serving.retrieval import load_retrieval
-from training.evaluation import protocol, stats
-from training.interactions import store
-from training.retrieval.final import fit_retrieval
+from training.s1_protocol import protocol, stats, store
+from training.s2_candidates.fit import fit_retrieval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -43,7 +42,7 @@ class UserFeed:
     """
 
     user_id: int
-    signals: feedback.UserSignals
+    signals: labels.UserSignals
     feed: np.ndarray
 
 
@@ -71,7 +70,7 @@ def linked_to_history(history: list[int], linked: dict[int, set[int]]) -> set[in
     return result
 
 
-def user_signals(table: pd.DataFrame, group: str) -> dict[int, feedback.UserSignals]:
+def user_signals(table: pd.DataFrame, group: str) -> dict[int, labels.UserSignals]:
     """Сигналы input каждого пользователя группы по политике меток выдачи.
 
     :param table: Таблица взаимодействий.
@@ -81,12 +80,12 @@ def user_signals(table: pd.DataFrame, group: str) -> dict[int, feedback.UserSign
     inputs = table[table["split"] == f"{group}_input"]
     result = {}
     for user_id, rows in inputs.groupby("user_id"):
-        entries = [feedback.ListEntry(int(r.anime_id), r.status, int(r.score)) for r in rows.itertuples()]
-        result[int(user_id)] = feedback.split_entries(entries)
+        entries = [labels.ListEntry(int(r.anime_id), r.status, int(r.score)) for r in rows.itertuples()]
+        result[int(user_id)] = labels.split_entries(entries)
     return result
 
 
-def build_feed(recommender: Recommender, signals: feedback.UserSignals, k: int = K,
+def build_feed(recommender: Recommender, signals: labels.UserSignals, k: int = K,
                shown: np.ndarray | None = None) -> np.ndarray:
     """Страница ленты выдачи по сигналам пользователя: тот же вызов, что в POST /feed.
 
@@ -102,7 +101,7 @@ def build_feed(recommender: Recommender, signals: feedback.UserSignals, k: int =
     return np.array([item.card.anime_id for item in result.items], dtype=int)
 
 
-def build_pages(recommender: Recommender, signals: feedback.UserSignals, pages: int, k: int = K) -> np.ndarray:
+def build_pages(recommender: Recommender, signals: labels.UserSignals, pages: int, k: int = K) -> np.ndarray:
     """Бесконечная лента без реакции на показанное: страница за страницей, каждая - с уже показанным.
 
     :param recommender: Сервис выдачи.
@@ -120,7 +119,7 @@ def build_pages(recommender: Recommender, signals: feedback.UserSignals, pages: 
     return feed
 
 
-def build_feeds(recommender: Recommender, signals: dict[int, feedback.UserSignals], pages: int = 1) -> list[UserFeed]:
+def build_feeds(recommender: Recommender, signals: dict[int, labels.UserSignals], pages: int = 1) -> list[UserFeed]:
     """Ленты всех пользователей группы.
 
     :param recommender: Сервис выдачи.
@@ -219,7 +218,7 @@ def influence(recommender: Recommender, feeds: list[UserFeed], sample: int = INF
         for anime_id in checked.tolist():
             # та же лента без одного аниме истории; само аниме по-прежнему не показываем
             reduced = [a for a in positives if a != anime_id]
-            reduced_signals = feedback.UserSignals(positives=reduced, negatives=user.signals.negatives,
+            reduced_signals = labels.UserSignals(positives=reduced, negatives=user.signals.negatives,
                                                    seen=user.signals.seen, favourites=user.signals.favourites,
                                                    below_mean=user.signals.below_mean)
             feed = build_feed(recommender, reduced_signals)
@@ -385,7 +384,7 @@ def run(group: str = "val") -> tuple[list[UserFeed], dict, pd.DataFrame, pd.Data
     return feeds, cases, links, influence_rows
 
 
-def main() -> None:
+def report_feed_metrics() -> None:
     """Метрики этапа 2 для текущей выдачи на val: печатает сводку с интервалами."""
     recommender, feeds, cases, links = prepare()
     influence_rows = influence(recommender, feeds)
@@ -398,9 +397,3 @@ def main() -> None:
     table = pd.DataFrame.from_dict(rows, orient="index")
     print(table.round(4).to_string())
     print(f"доля проверенных аниме истории без влияния: {(influence_rows['changed'] == 0).mean():.3f}")
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

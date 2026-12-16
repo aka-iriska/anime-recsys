@@ -8,7 +8,7 @@ import pandas as pd
 
 from core import config, logs
 from core.catalog import anime, franchise, history
-from core.settings import EASE, PROTOCOL, RANKING, RERANK, RETRIEVAL, as_manifest
+from core.settings import PROTOCOL, RERANK, RETRIEVAL, as_manifest
 from serving.artifacts import (
     RANKER_ARTIFACTS,
     RERANK_ARTIFACTS,
@@ -17,11 +17,13 @@ from serving.artifacts import (
     save_ranker,
     save_rerank,
 )
-from serving.retrieval import save_retrieval
-from training.interactions import store
-from training.ranking import model as rk
-from training.retrieval.final import fit_retrieval
-from training.retrieval.popularity import item_popularity
+from serving.candidates import save_retrieval
+from training.s1_protocol import store
+from training.s2_candidates.config import EASE
+from training.s2_candidates.fit import fit_retrieval
+from training.s2_candidates.popularity import item_popularity
+from training.s3_ranker import model as rk
+from training.s3_ranker.config import RANKING
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -170,7 +172,7 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     logger.info("правила ленты: приквелы у %s аниме, сохранено в %s", logs.num(len(prequels)), RERANK_ARTIFACTS)
 
 
-def main() -> None:
+def export_all() -> None:
     """Собирает все артефакты выдачи: models/retrieval_v0, models/ranker_v0 и models/rerank_v0."""
     table, catalog = store.load_interactions()
     built_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -182,9 +184,3 @@ def main() -> None:
     export_ranker(table, item_ids, manifest)
     export_rerank(table, item_ids, manifest)
     print(f"Saved {RETRIEVAL_ARTIFACTS}, {RANKER_ARTIFACTS} and {RERANK_ARTIFACTS}")
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

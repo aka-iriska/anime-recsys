@@ -10,12 +10,12 @@ from catboost import CatBoostRanker, Pool
 from core import config, logs
 from core.catalog import anime, franchise, history, pairs
 from core.catalog.pairs import FEATURE_GROUPS, group_columns
-from core.settings import PROTOCOL, RANKING
+from core.settings import PROTOCOL
 from core.validation import require
-from training.evaluation import metrics, protocol, stats
-from training.interactions import store
-from training.ranking import dataset as rd
-from training.retrieval.popularity import item_popularity
+from training.s1_protocol import metrics, protocol, stats, store
+from training.s2_candidates.popularity import item_popularity
+from training.s3_ranker import dataset as rd
+from training.s3_ranker.config import RANKING
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -409,7 +409,7 @@ def report(evaluation: ValEvaluation) -> pd.DataFrame:
     return pd.DataFrame(rows).T
 
 
-def main() -> None:
+def train_and_report() -> None:
     """Обучает CatBoost с параметрами по умолчанию и печатает метрики на val и важность признаков."""
     result = run()
     table = report(result.evaluation)
@@ -419,9 +419,3 @@ def main() -> None:
     print("важность признаков:")
     importance = result.importance.round(2)
     print(importance.to_string())
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

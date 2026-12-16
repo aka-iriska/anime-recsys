@@ -248,7 +248,7 @@ def shared_schema(rates: pd.DataFrame, user_offset: int) -> pd.DataFrame:
     })
 
 
-def main() -> None:
+def build_dataset() -> None:
     """Собирает OUTPUT из архива в ARCHIVE_DIR (не перезаписывает)."""
     if OUTPUT.exists():
         raise FileExistsError(f"Output already exists; nothing was overwritten: {OUTPUT}")
@@ -256,9 +256,3 @@ def main() -> None:
     stats = build(archive_path)
     print(json.dumps(stats, ensure_ascii=False, indent=2))
     print(f"Built {OUTPUT}")
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()
