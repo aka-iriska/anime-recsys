@@ -1,6 +1,6 @@
 import pandas as pd
 
-from core.feedback import (
+from core.labels import (
     ListEntry,
     below_mean_mask,
     disliked_mask,

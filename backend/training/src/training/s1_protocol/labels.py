@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from core.feedback import disliked_mask, liked_mask
+from core.labels import disliked_mask, liked_mask
 from core.settings import PROTOCOL
 
 
@@ -10,7 +10,7 @@ def mark_positives(rates: pd.DataFrame) -> pd.DataFrame:
     """Возвращает копию rates с флагами позитивов и колонкой `is_positive`.
 
     Флаги зависят только от самой строки (status, score), поэтому их можно
-    считать до разбиения. p_liked и n_disliked - политика core.feedback, та же, что в выдаче:
+    считать до разбиения. p_liked и n_disliked - политика core.labels, та же, что в выдаче:
     позитив - досмотрено или пересматриваю без оценки 1-4, негатив - брошено или оценка 1-4. `p_above_mean` зависит от других строк пользователя,
     его добавляет add_above_mean после разбиения.
 

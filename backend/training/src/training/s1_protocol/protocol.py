@@ -5,8 +5,8 @@ from typing import Callable, Sequence
 import numpy as np
 import pandas as pd
 
-from core.settings import EVALUATION
-from training.evaluation.metrics import ranked_metrics
+from training.s1_protocol.config import EVALUATION
+from training.s1_protocol.metrics import ranked_metrics
 
 # ranker(user_id, candidates) -> те же anime_id, упорядоченные от лучшего к худшему
 Ranker = Callable[[int, np.ndarray], np.ndarray]

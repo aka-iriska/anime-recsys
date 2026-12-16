@@ -16,7 +16,7 @@ class ProtocolSettings:
     :cvar min_completed_per_anime: Аниме попадает в каталог, если его досмотрели не меньше
         стольких train-пользователей.
     :cvar main_positive: Колонка-флаг основного позитива (остальные - контрольные срезы).
-        p_liked - политика core.feedback, та же, что в выдаче (с interactions_v3).
+        p_liked - политика core.labels, та же, что в выдаче (с interactions_v3).
     :cvar inherit_split_from: Версия протокола, из которой берутся группы пользователей и каталог;
         None - разбить заново. Наследование сохраняет тех же val/test-пользователей при смене метки.
     :cvar extra_train_from: Папка в data/processed с пользователями другого сайта, которые добавляются
@@ -62,42 +62,6 @@ class RetrievalSettings:
 
 
 @dataclass(frozen=True)
-class EaseSettings:
-    """EASE с априором MAL (E15): подобрано на val.
-
-    :cvar regularization: λ обычного EASE на Shikimori (и для столбцов аниме, которых нет в MAL).
-    :cvar prior_regularization: λ EASE, обученного только на MAL (априор B0).
-    :cvar prior_strength: Сила, с которой столбцы аниме из MAL тянутся к B0.
-    :cvar negative_weight: Во сколько раз негатив истории (оценка ниже средней) отталкивает кандидатов.
-    """
-
-    regularization: float = 100.0
-    prior_regularization: float = 3000.0
-    prior_strength: float = 1000.0
-    negative_weight: float = 0.5
-
-
-@dataclass(frozen=True)
-class RankingSettings:
-    """Ranking: датасет кандидатов и CatBoost (E06-E07).
-
-    :cvar n_folds: На сколько частей делим train-пользователей (iALS каждой части - без неё).
-    :cvar min_completed_per_user: Train-пользователь даёт примеры, если позитивов (is_positive) не меньше.
-    :cvar iterations: Число деревьев CatBoost.
-    :cvar learning_rate: Темп обучения CatBoost.
-    :cvar depth: Глубина деревьев CatBoost.
-    :cvar loss: Функция потерь CatBoost для ранжирования внутри списка пользователя.
-    """
-
-    n_folds: int = 5
-    min_completed_per_user: int = 5
-    iterations: int = 500
-    learning_rate: float = 0.05
-    depth: int = 6
-    loss: str = "YetiRank"
-
-
-@dataclass(frozen=True)
 class RerankSettings:
     """Правила ленты (E08, serving.rerank): наименьший штраф, при котором с одним аниме на
     франшизу выполняется критерий покрытия итогового списка.
@@ -123,26 +87,12 @@ class RerankSettings:
 
 
 @dataclass(frozen=True)
-class EvaluationSettings:
-    """Оценка: длины списков и критерий успеха итогового списка (E01).
-
-    :cvar ks: Значения k для метрик; 100 - метрика стадии retrieval.
-    :cvar accuracy_share: ndcg@10 модели не ниже этой доли от популярности.
-    :cvar coverage_factor: coverage@10 модели не меньше, чем во столько раз больше популярности.
-    """
-
-    ks: tuple[int, ...] = (10, 20, 100)
-    accuracy_share: float = 0.9
-    coverage_factor: float = 10.0
-
-
-@dataclass(frozen=True)
 class FeedbackSettings:
     """Политика меток для списка пользователя в выдаче (этап 1, docs/tasks.md).
 
     :cvar low_score: Оценка от 1 до low_score - явный негатив; 0 - оценки нет.
     :cvar min_explicit_for_mean: Сколько явных оценок нужно, чтобы знать шкалу пользователя
-        (негатив «ниже средней», core.feedback.below_mean_mask).
+        (негатив «ниже средней», core.labels.below_mean_mask).
     :cvar negative_weight: Сила понижения кандидата за близость к негативу: из итогового балла
         ленты (в единицах стандартного отклонения) вычитается negative_weight × наибольшая
         близость кандидата к негативам по retrieval (отрицательная считается нулём). Масштаб
@@ -155,13 +105,10 @@ class FeedbackSettings:
     negative_weight: float = 5.0
 
 
-# принятые решения; обучение читает их отсюда, экспорт пишет их в артефакты выдачи
+# принятые решения, общие для обучения и выдачи; этапные настройки - в config.py каждого этапа training
 PROTOCOL = ProtocolSettings()
 RETRIEVAL = RetrievalSettings()
-EASE = EaseSettings()
-RANKING = RankingSettings()
 RERANK = RerankSettings()
-EVALUATION = EvaluationSettings()
 FEEDBACK = FeedbackSettings()
 
 

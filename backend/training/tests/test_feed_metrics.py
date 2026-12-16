@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
-from core.feedback import UserSignals
-from training.evaluation import feed_metrics as fm
+from core.labels import UserSignals
+from training.s5_evaluation import feed_metrics as fm
 
 LINKS = pd.DataFrame({
     "source": [1, 1, 1, 2],

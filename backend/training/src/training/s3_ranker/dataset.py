@@ -12,13 +12,14 @@ import pandas as pd
 
 from core import config, logs
 from core.catalog import franchise
-from core.feedback import below_mean_mask
-from core.settings import EASE, PROTOCOL, RANKING, RETRIEVAL, as_manifest
+from core.labels import below_mean_mask
+from core.settings import PROTOCOL, RETRIEVAL, as_manifest
 from core.validation import require
-from training.evaluation import protocol
-from training.interactions import split, store
-from training.interactions.matrix import build_histories, build_train_matrix
-from training.retrieval import ease_mal
+from training.s1_protocol import protocol, split, store
+from training.s1_protocol.matrix import build_histories, build_train_matrix
+from training.s2_candidates import mal_prior
+from training.s2_candidates.config import EASE
+from training.s3_ranker.config import RANKING
 
 OUTPUT = config.RANKING_DATA
 EMPTY = np.array([], dtype=int)
@@ -291,19 +292,19 @@ def ease_fitter(table: pd.DataFrame, item_ids: np.ndarray) -> FoldFitter:
     :param item_ids: Отсортированные anime_id каталога.
     :returns: FoldFitter.
     """
-    prior = ease_mal.fit_mal_prior(table, item_ids)
-    rows = ease_mal.feed_train_rows(table)
+    prior = mal_prior.fit_mal_prior(table, item_ids)
+    rows = mal_prior.feed_train_rows(table)
 
     def fit_fold(users_out: list[UserSplit]) -> Scorer:
         # EASE по пользователям сайта ленты, кроме пользователей части
         out_ids = [user.user_id for user in users_out]
         kept = rows[~rows["user_id"].isin(out_ids)]
-        weights = ease_mal.fit(kept, item_ids, prior)
+        weights = mal_prior.fit(kept, item_ids, prior)
 
         def score_user(user: UserSplit) -> np.ndarray:
             # негатив не считается позитивом, даже если статус «досмотрено»
             liked = np.setdiff1d(user.input_positive, user.input_negative)
-            return ease_mal.score(weights, liked, user.input_negative)
+            return mal_prior.score(weights, liked, user.input_negative)
 
         return score_user
 
@@ -462,7 +463,7 @@ def recall_of_candidates(candidates: pd.DataFrame, targets: pd.DataFrame) -> pd.
     return found.groupby(["group", "fold"])["recall"].mean()
 
 
-def main(output: Path = OUTPUT) -> None:
+def build_candidates(output: Path = OUTPUT) -> None:
     """Строит датасет EASE с MAL, печатает сводку и сохраняет в output (не перезаписывает).
 
     :param output: Папка датасета.
@@ -507,9 +508,3 @@ def main(output: Path = OUTPUT) -> None:
     summary_text = json.dumps(summary, ensure_ascii=False, indent=2)
     print(summary_text)
     print(f"Built {output}")
-
-
-if __name__ == "__main__":
-    # подробные логи по шагам; уровень - переменная окружения RECSYS_LOG_LEVEL (по умолчанию INFO, таблицы - DEBUG)
-    logs.enable()
-    main()

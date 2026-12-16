@@ -2,7 +2,7 @@ import zipfile
 
 import pandas as pd
 
-from training.ingestion import mal
+from training.s0_data import mal
 
 ANIME_ROW = {"anime_id": 1, "title": "A", "type": "TV", "source_type": "Manga", "num_episodes": 12,
              "status": "Finished Airing", "start_date": "2020-01-01", "end_date": "2020-03-01",

@@ -22,9 +22,9 @@ from serving.artifacts import (
     load_ranker,
     load_rerank,
 )
+from serving.candidates import EaseRetrieval, load_retrieval
 from serving.directory import AnimeCard, AnimeDirectory
 from serving.rerank import Candidates, FeedRules, rerank
-from serving.retrieval import EaseRetrieval, load_retrieval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ class Recommender:
                  ranker: RankerArtifacts, rules: RerankRules, manifests: dict[str, dict] | None = None):
         """Готовит модели к выдаче.
 
-        :param retrieval: Стадия 1 (serving.retrieval.EaseRetrieval).
+        :param retrieval: Стадия 1 (serving.candidates.EaseRetrieval).
         :param item_ids: anime_id в порядке номеров аниме retrieval (по возрастанию).
         :param anime: Справочник аниме (models/retrieval_v0/anime.csv).
         :param ranker: CatBoost и данные для его признаков (load_ranker).
@@ -357,7 +357,7 @@ class Recommender:
         :param k: Длина ленты; None - принятая длина из настроек правил (RERANK.feed_length).
         :param negatives: anime_id явных негативов (брошено, низкая оценка): их не показываем,
             похожее на них понижаем.
-        :param below_mean: anime_id с оценкой ниже средней пользователя (feedback.UserSignals.below_mean).
+        :param below_mean: anime_id с оценкой ниже средней пользователя (labels.UserSignals.below_mean).
         :param shown: anime_id, уже показанные на прошлых страницах ленты.
         :returns: Feed: позиции по порядку показа с причинами.
         """
