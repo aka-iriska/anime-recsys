@@ -5,8 +5,6 @@ import pandas as pd
 from core.feedback import disliked_mask, liked_mask
 from core.settings import PROTOCOL
 
-FLAG_COLUMNS = ["p_liked", "p_completed", "p_score8", "p_above_mean", "n_dropped", "n_disliked"]
-
 
 def mark_positives(rates: pd.DataFrame) -> pd.DataFrame:
     """Возвращает копию rates с флагами позитивов и колонкой `is_positive`.
