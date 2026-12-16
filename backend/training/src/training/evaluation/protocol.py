@@ -136,4 +136,3 @@ def evaluate(
         result[f"coverage@{k}"] = len(shown) / len(catalog)
     result["users"] = len(cases)
     return result
-
