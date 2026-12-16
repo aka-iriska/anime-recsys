@@ -4,9 +4,9 @@ from fastapi.testclient import TestClient
 from serving import shikimori
 from serving.artifacts import RANKER_ARTIFACTS, RERANK_ARTIFACTS, RETRIEVAL_ARTIFACTS
 
-# тесты API работают на настоящих артефактах: без export_models их пропускаем
+# тесты API работают на настоящих артефактах: без export их пропускаем
 ARTIFACTS = [RETRIEVAL_ARTIFACTS / "retrieval.json", RANKER_ARTIFACTS / "ranker.cbm", RERANK_ARTIFACTS / "settings.json"]
-pytestmark = pytest.mark.skipif(not all(p.exists() for p in ARTIFACTS), reason="нет models/: uv run python -m training.pipelines.export_models")
+pytestmark = pytest.mark.skipif(not all(p.exists() for p in ARTIFACTS), reason="нет models/: uv run python -m training.main export")
 
 HISTORY = [1, 205, 30, 47, 43]  # Cowboy Bebop, Samurai Champloo, Evangelion, Akira, Ghost in the Shell
 

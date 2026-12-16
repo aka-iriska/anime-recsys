@@ -25,6 +25,6 @@ ENV PATH="/app/.venv/bin:$PATH" \
     RECSYS_MODELS=/app/models \
     PYTHONUNBUFFERED=1
 
-# артефакты модели монтируются томом (их создаёт: uv run python -m training.pipelines.export_models)
+# артефакты модели монтируются томом (их создаёт: uv run python -m training.main export)
 EXPOSE 8000
 CMD ["uvicorn", "serving.api:app", "--host", "0.0.0.0", "--port", "8000"]

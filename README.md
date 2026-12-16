@@ -71,10 +71,9 @@ The same steps are in the `Makefile`: `make help` lists them (`make install`, `m
 ```bash
 cd backend
 uv sync                                                    # installs core, serving, training and notebook tools
-uv run python -m training.ingestion.build_dataset     # raw snapshots in data/raw -> normalized tables
-uv run python -m training.interactions.prepare        # catalog, labels, user split
-uv run python -m training.retrieval.als               # compare retrieval models on validation
-uv run python -m training.pipelines.export_models     # train final iALS and CatBoost, save to models/
+uv run python -m training.main data                   # raw snapshots in data/raw -> normalized tables -> catalog, labels, user split
+uv run python -m training.main validate                # candidate dataset, CatBoost, feed rules and metrics on validation
+uv run python -m training.main export                  # train final retrieval and CatBoost, save to models/
 ```
 
 ```python
@@ -94,7 +93,7 @@ For production, install only the serving package: `uv sync --package serving --n
 ## Run the API
 
 ```bash
-cd backend && uv run python -m training.pipelines.export_models && cd ..   # once: writes backend/models/
+cd backend && uv run python -m training.main export && cd ..   # once: writes backend/models/
 docker compose up --build                            # API on http://localhost:8000, feed on http://localhost:3000
 ```
 
@@ -110,28 +109,27 @@ docker compose up --build                            # API on http://localhost:8
 curl -X POST localhost:8000/feed -H "Content-Type: application/json" -d '{"history": [1, 205, 30, 47, 43], "k": 5}'
 ```
 
-The backend image contains only `core` and `serving`; model files are mounted from `backend/models/`, so retraining needs a container restart, not a rebuild. The frontend is static HTML and JavaScript behind nginx; the history lives in the browser. Without Docker: `uv run --project backend uvicorn serving.api:app` and `uv run --project backend python -m http.server 3000 --directory frontend` from the repository root.
+The backend image contains only `core` and `serving`; model files are mounted from `backend/models/`, so retraining needs a container restart, not a rebuild. The frontend is static HTML and JavaScript behind nginx; the history lives in the browser. Without Docker: `uv run --project backend uvicorn serving.api:app` and `uv run --project backend python -m http.server 8080 --directory frontend` from the repository root.
 
 ## Repository
 
 ```
 backend/          the Python side: one uv workspace (pyproject.toml, uv.lock, Dockerfile)
-  core/           shared kernel: paths, catalog rules, anime features
-  serving/        Recommender (iALS -> CatBoost -> rules) and the FastAPI app
-  training/       everything offline
-    ingestion/      raw snapshots -> normalized tables
-    interactions/   labels, user split, evaluation data
-    evaluation/     metrics, evaluation loop, bootstrap
-    retrieval/      popularity, item-kNN, PureSVD, iALS
-    ranking/        leak-free candidate dataset, CatBoost ranker
-    reranking/      evaluation of the feed rules
-    simulation/     feedback loop and simulated A/B test
-    pipelines/      final test, train final models and export them for serving
-  notebooks/      audit, baselines, item-kNN, retrieval comparison, ranking, re-ranking, test, simulation
+  core/           shared kernel: paths, catalog rules, anime features, label policy
+  serving/        Recommender (EASE -> CatBoost -> rules) and the FastAPI app
+  training/       everything offline, laid out by funnel stage; training/main.py is the single entry point
+    s0_data/        raw snapshots -> normalized tables
+    s1_protocol/    labels, user split, evaluation loop and statistics
+    s2_candidates/  EASE retrieval with a MAL prior
+    s3_ranker/      leak-free candidate dataset, CatBoost ranker
+    s4_rerank/      evaluation of the feed rules
+    s5_evaluation/  feed metrics, one-time test check
+    export.py       train final models and export them for serving
+  notebooks/      one per stage: the decision taken and its numbers against the baseline
   experiments/    index of experiments with key metrics
   data/, models/  local data and model artifacts (not in Git)
 frontend/         static web feed (nginx)
-docs/             system design, dataset schema, recsys playbook
+docs/             system design, dataset schema
 ```
 
 Three packages in one uv workspace. `serving` depends only on `core`, so a production image contains no training code or training libraries.
