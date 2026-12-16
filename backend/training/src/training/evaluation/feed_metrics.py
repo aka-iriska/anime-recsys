@@ -8,7 +8,6 @@ import pandas as pd
 
 from core import feedback, logs
 from core.catalog import franchise
-from core.settings import RerankSettings
 from serving.artifacts import (
     RANKER_ARTIFACTS,
     RERANK_ARTIFACTS,
@@ -29,7 +28,6 @@ K = 10  # длина ленты
 SEQUEL = "sequel"  # связь «продолжение» из franchise.load_anime_links
 INFLUENCE_SAMPLE = 10  # сколько аниме истории каждого пользователя проверяем на влияние
 SEED = 42
-HIT_COUNT = 100  # «хит» - одно из стольких самых популярных аниме каталога
 THEME_REPEAT = 3  # тема «повторяется» на странице, если на ней столько аниме этой темы или больше
 # «сегодня» для офлайн-оценки: списки собраны в ноябре 2025 - феврале 2026, возраст аниме считаем от этой даты
 REFERENCE_DATE = pd.Timestamp("2026-01-01")
@@ -292,23 +290,12 @@ def user_metrics(feeds: list[UserFeed], cases: dict, links: pd.DataFrame, influe
     return pd.DataFrame(columns).sort_index()
 
 
-def hit_ids(recommender: Recommender, count: int = HIT_COUNT) -> set[int]:
-    """Хиты: самые популярные аниме каталога по числу зрителей на Shikimori.
-
-    :param recommender: Сервис выдачи (популярность из артефактов правил).
-    :param count: Сколько аниме считать хитами.
-    :returns: Множество anime_id.
-    """
-    popularity = recommender.rules.popularity.sort_values(ascending=False)
-    return set(popularity.index[:count].astype(int).tolist())
-
-
 def page_profile(feeds: list[UserFeed], links: pd.DataFrame, hits: set[int], k: int = K) -> pd.DataFrame:
     """Что на каждой странице ленты: доля продолжений истории, связанного с историей и хитов.
 
     :param feeds: Результат build_feeds с несколькими страницами.
     :param links: franchise.load_anime_links().
-    :param hits: Результат hit_ids.
+    :param hits: Множество anime_id, которые считаются хитами.
     :param k: Длина страницы.
     :returns: DataFrame: индекс - номер страницы (с 1), колонки - средние доли по пользователям.
     """
@@ -367,72 +354,6 @@ def evaluation_recommender() -> tuple[Recommender, pd.DataFrame]:
     recommender, _ = train_only_recommender(table, catalog)
     recommender.today = REFERENCE_DATE
     return recommender, table
-
-
-def variant_feeds(recommender: Recommender, signals: dict[int, feedback.UserSignals],
-                  variants: dict[str, RerankSettings], pages: int = 1) -> dict[str, list[UserFeed]]:
-    """Ленты одних и тех же пользователей для каждого варианта правил.
-
-    :param recommender: Результат evaluation_recommender.
-    :param signals: Результат user_signals.
-    :param variants: {название: настройки правил}.
-    :param pages: Сколько страниц ленты листать.
-    :returns: {название: ленты пользователей}.
-    """
-    start_rules = recommender.rules
-    result = {}
-    for name, settings in variants.items():
-        recommender.rules = replace(start_rules, settings=settings)
-        result[name] = build_feeds(recommender, signals, pages)
-    recommender.rules = start_rules
-    return result
-
-
-def compare_feeds(recommender: Recommender, feeds_by_variant: dict[str, list[UserFeed]], cases: dict,
-                  links: pd.DataFrame, k: int = K) -> pd.DataFrame:
-    """Метрики этапа 2 для лент нескольких вариантов и парная разница с первым вариантом.
-
-    Влияние истории здесь не считается: это одна лента на каждое аниме истории, слишком дорого для сетки.
-
-    :param recommender: Сервис выдачи (для покрытия вкусов; правила не важны).
-    :param feeds_by_variant: Результат variant_feeds; первый вариант - опорный.
-    :param cases: protocol.build_cases той же группы.
-    :param links: franchise.load_anime_links().
-    :param k: Глубина лент для точности.
-    :returns: DataFrame: строка - (вариант, метрика), колонки mean, diff, low, high.
-    """
-    no_influence = pd.DataFrame({"user_id": pd.Series(dtype=int), "changed": pd.Series(dtype=float)})
-    per_variant = {}
-    for name, feeds in feeds_by_variant.items():
-        per_user = user_metrics(feeds, cases, links, no_influence, recommender, k)
-        per_variant[name] = per_user.drop(columns=["мест меняется без одного аниме истории"])
-
-    # парные разницы с опорным вариантом
-    reference = next(iter(per_variant.values()))
-    rows = {}
-    for name, per_user in per_variant.items():
-        for column in per_user.columns:
-            both = per_user[column].notna() & reference[column].notna()
-            compared = stats.compare(per_user.loc[both, column], reference.loc[both, column])
-            rows[(name, column)] = {"mean": compared.value.mean, "diff": compared.diff.mean,
-                                    "low": compared.diff.low, "high": compared.diff.high}
-    return pd.DataFrame.from_dict(rows, orient="index")
-
-
-def compare_variants(recommender: Recommender, signals: dict[int, feedback.UserSignals], cases: dict,
-                     links: pd.DataFrame, variants: dict[str, RerankSettings], pages: int = 1) -> pd.DataFrame:
-    """Варианты правил ленты на одних и тех же пользователях: метрики E18 и парная разница с первым.
-
-    :param recommender: Результат evaluation_recommender.
-    :param signals: Результат user_signals.
-    :param cases: protocol.build_cases той же группы.
-    :param links: franchise.load_anime_links().
-    :param variants: {название: настройки правил}; первый - опорный.
-    :param pages: Сколько страниц ленты листать; точность считается на всю глубину pages × K.
-    :returns: DataFrame: строка - (вариант, метрика), колонки mean, diff, low, high.
-    """
-    feeds_by_variant = variant_feeds(recommender, signals, variants, pages)
-    return compare_feeds(recommender, feeds_by_variant, cases, links, pages * K)
 
 
 def prepare(group: str = "val") -> tuple[Recommender, list[UserFeed], dict, pd.DataFrame]:

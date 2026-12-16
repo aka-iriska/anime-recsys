@@ -5,13 +5,11 @@ from typing import Callable, Sequence
 import numpy as np
 import pandas as pd
 
-from core.settings import EVALUATION, RETRIEVAL
+from core.settings import EVALUATION
 from training.evaluation.metrics import ranked_metrics
 
 # ranker(user_id, candidates) -> те же anime_id, упорядоченные от лучшего к худшему
 Ranker = Callable[[int, np.ndarray], np.ndarray]
-# главные метрики стадии retrieval: попали ли спрятанные ответы в кандидаты для ranking
-RETRIEVAL_METRICS = [f"recall@{RETRIEVAL.n_candidates}", f"hit_rate@{RETRIEVAL.n_candidates}"]
 
 
 def build_cases(table: pd.DataFrame, group: str) -> dict[int, tuple[set[int], set[int]]]:
@@ -139,23 +137,3 @@ def evaluate(
     result["users"] = len(cases)
     return result
 
-
-def evaluate_per_user(
-    ranker: Ranker,
-    cases: dict[int, tuple[set[int], set[int]]],
-    catalog: np.ndarray,
-    ks: Sequence[int] = EVALUATION.ks,
-) -> pd.DataFrame:
-    """Метрики каждого пользователя отдельно (нужны для доверительных интервалов).
-
-    Для каждого пользователя кандидаты - каталог без уже виденного (seen), как в evaluate.
-
-    :param ranker: Функция ranker(user_id, candidates).
-    :param cases: {user_id: (seen, targets)} из build_cases.
-    :param catalog: Массив anime_id допустимых кандидатов.
-    :param ks: Значения k для метрик.
-    :returns: DataFrame: индекс user_id, колонки recall@k, hit_rate@k и ndcg@k для каждого k.
-        Покрытие не входит: оно считается по всей выдаче, а не по одному пользователю.
-    """
-    rankings = rank_users(ranker, cases, catalog)
-    return per_user_metrics(rankings, cases, ks)

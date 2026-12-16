@@ -23,8 +23,6 @@ FEATURE_GROUPS: dict[str, list[str]] = {
     "profile": history.PROFILE_FEATURES,
     "favourites": FAVOURITE_FEATURES,
 }
-# группы шага 2 (без признаков пары)
-BASE_GROUPS = ("retrieval", "popularity", "anime")
 
 
 def group_columns(groups: list[str]) -> list[str]:

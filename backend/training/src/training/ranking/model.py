@@ -4,13 +4,12 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
-import optuna
 import pandas as pd
 from catboost import CatBoostRanker, Pool
 
 from core import config, logs
 from core.catalog import anime, franchise, history, pairs
-from core.catalog.pairs import BASE_GROUPS, FEATURE_GROUPS, group_columns
+from core.catalog.pairs import FEATURE_GROUPS, group_columns
 from core.settings import PROTOCOL, RANKING
 from core.validation import require
 from training.evaluation import metrics, protocol, stats
@@ -196,57 +195,6 @@ def train_ranker(train_pool: Pool, params: dict | None = None, eval_pool: Pool |
     return model
 
 
-class SeedEnsemble:
-    """Несколько CatBoost, обученных одинаково, но с разными seed; балл - среднее их баллов.
-
-    Обучение CatBoost случайно (какие пары кандидатов YetiRank сравнивает, случайность при
-    выборе разбиений), поэтому модели с разными seed ошибаются по-разному. Среднее их баллов
-    гасит эту случайную часть. Интерфейс как у модели: predict(features).
-    """
-
-    def __init__(self, models: list[CatBoostRanker]):
-        """Собирает ансамбль из обученных моделей.
-
-        :param models: Модели из train_ranker на одних и тех же признаках.
-        """
-        self.models = models
-
-    def predict(self, features: pd.DataFrame) -> np.ndarray:
-        """Средний балл моделей ансамбля для каждой строки.
-
-        :param features: Признаки в том же виде, что для одной модели (после categorical_as_text).
-        :returns: Вектор формы (len(features),).
-        """
-        # баллы каждой модели: матрица (n_models, n_rows)
-        per_model = []
-        for model in self.models:
-            per_model.append(model.predict(features))
-        scores = np.stack(per_model)
-
-        # среднее по моделям
-        return scores.mean(axis=0)
-
-
-def train_seed_ensemble(train_pool: Pool, seeds: list[int], params: dict | None = None) -> SeedEnsemble:
-    """Обучает по одной модели CatBoost на каждый seed и объединяет их в ансамбль.
-
-    Стоимость: len(seeds) обычных обучений.
-
-    :param train_pool: Pool из make_pool по строкам group == "train".
-    :param seeds: Значения random_seed, по одному на модель.
-    :param params: Общие параметры CatBoost; None - по умолчанию.
-    :returns: SeedEnsemble из len(seeds) моделей.
-    """
-    models = []
-    for seed in seeds:
-        # те же параметры, другой seed
-        common = params or {}
-        seed_params = {**common, "random_seed": seed}
-        model = train_ranker(train_pool, seed_params)
-        models.append(model)
-    return SeedEnsemble(models)
-
-
 def list_metrics(scored: pd.DataFrame, score_column: str, cases: dict, ks=(10, 20)) -> pd.DataFrame:
     """Метрики итогового списка по каждому пользователю при порядке кандидатов по score_column.
 
@@ -371,7 +319,7 @@ def baseline_metrics(data: pd.DataFrame, cases: dict, group: str = "val") -> pd.
 def score_split(model, data: pd.DataFrame, columns: list[str], group: str = "val") -> pd.DataFrame:
     """Кандидаты одной группы с баллом модели - общий шаг для оценки ranking и re-ranking.
 
-    :param model: Обученная модель (CatBoostRanker или SeedEnsemble): у неё есть predict.
+    :param model: Обученная модель (CatBoostRanker): у неё есть predict.
     :param data: Результат prepare.
     :param columns: Колонки-признаки, на которых обучена модель.
     :param group: "train" или "val".
@@ -415,51 +363,6 @@ def evaluate_on_val(model: CatBoostRanker, data: pd.DataFrame, columns: list[str
     return ValEvaluation(baseline=baseline, catboost=catboost)
 
 
-def tune_ranker(data: pd.DataFrame, columns: list[str], n_trials: int = 20, timeout: int = 900,
-                valid_fold: int = 0, partial: bool = False) -> optuna.Study:
-    """Подбор параметров CatBoost через Optuna на частях train, без val.
-
-    Обучаемся на частях train, кроме valid_fold, и смотрим NDCG@10 на valid_fold (с ранней
-    остановкой). Val в подборе не участвует, поэтому итоговая оценка на val остаётся честной.
-
-    :param data: Результат prepare.
-    :param columns: Колонки-признаки.
-    :param n_trials: Сколько наборов параметров попробовать.
-    :param timeout: Ограничение по времени в секундах.
-    :param valid_fold: Часть train, на которой сравниваются наборы параметров.
-    :param partial: True - разрешить неполный набор признаков (см. make_pool).
-    :returns: Исследование Optuna; лучшие параметры - study.best_params.
-    """
-    # обучение на частях train, кроме valid_fold; сравнение наборов - на valid_fold
-    train = data[data["group"] == "train"]
-    fit_pool = make_pool(train[train["fold"] != valid_fold], columns, partial)
-    valid_pool = make_pool(train[train["fold"] == valid_fold], columns, partial)
-
-    def objective(trial: optuna.Trial) -> float:
-        # пространство поиска: темп обучения, глубина деревьев, регуляризация листьев
-        params = {
-            "iterations": 600,
-            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.3, log=True),
-            "depth": trial.suggest_int("depth", 4, 8),
-            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1.0, 30.0, log=True),
-        }
-        model = train_ranker(fit_pool, params, eval_pool=valid_pool)
-
-        # NDCG@10 на проверочной части в лучшей итерации (get_best_score у ранжирования пуст)
-        best = model.get_best_iteration()
-        evals = model.get_evals_result()
-        ndcg_by_iteration = evals["validation"]["NDCG:top=10;type=Base"]
-        trial.set_user_attr("best_iteration", best)
-        return float(ndcg_by_iteration[best])
-
-    # TPE: следующий набор выбирается с учётом того, какие наборы уже оказались лучше
-    optuna.logging.set_verbosity(optuna.logging.WARNING)
-    sampler = optuna.samplers.TPESampler(seed=PROTOCOL.seed)
-    study = optuna.create_study(direction="maximize", sampler=sampler)
-    study.optimize(objective, n_trials=n_trials, timeout=timeout)
-    return study
-
-
 def run(params: dict | None = None) -> RunResult:
     """Собирает признаки, обучает модель на всех train-пользователях и считает метрики на val.
 
@@ -482,53 +385,6 @@ def run(params: dict | None = None) -> RunResult:
     importance = pd.Series(values, index=columns)
     importance = importance.sort_values(ascending=False)
     return RunResult(model=model, data=data, columns=columns, evaluation=evaluation, importance=importance)
-
-
-def ablation(data: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
-    """Сколько даёт каждая группа признаков: модель со всеми группами против модели без одной.
-
-    Обучает одну модель на всех группах, по одной модели без каждой группы признаков пары
-    и модель шага 2 (без признаков пары). Каждая оценивается на val.
-
-    :param data: Результат prepare.
-    :param params: Параметры CatBoost; None - по умолчанию.
-    :returns: DataFrame: строки - варианты, колонки ndcg@10 и парная разница с моделью на всех
-        группах (diff, diff_low, diff_high), а также разница с порядком iALS.
-    """
-    train = data[data["group"] == "train"]
-    all_groups = list(FEATURE_GROUPS)
-    pair_groups = [g for g in all_groups if g not in BASE_GROUPS]
-
-    # варианты: все группы, без каждой группы пары, только группы шага 2
-    variants = {"все группы": all_groups}
-    for name in pair_groups:
-        variants[f"без {name}"] = [g for g in all_groups if g != name]
-    variants["шаг 2 (без признаков пары)"] = list(BASE_GROUPS)
-
-    # спрятанные ответы и опорная линия (порядок iALS) - один раз для всех вариантов
-    cases = val_cases()
-    baseline_table = baseline_metrics(data, cases)
-    baseline = baseline_table["ndcg@10"]
-
-    per_user = {}
-    for name, groups in variants.items():
-        # обучение на train и метрики по каждому val-пользователю
-        columns = group_columns(groups)
-        train_pool = make_pool(train, columns, partial=True)
-        model = train_ranker(train_pool, params)
-        evaluation = evaluate_on_val(model, data, columns, cases)
-        per_user[name] = evaluation.catboost["ndcg@10"]
-
-    rows = {}
-    reference = per_user["все группы"]
-    for name, values in per_user.items():
-        # парная разница с моделью на всех группах и с порядком iALS на одних и тех же пользователях
-        to_all = stats.compare(values, reference)
-        to_ials = stats.compare(values, baseline)
-        rows[name] = {"ndcg@10": to_all.value.mean,
-                      "diff": to_all.diff.mean, "diff_low": to_all.diff.low, "diff_high": to_all.diff.high,
-                      "vs_ials": to_ials.diff.mean, "vs_ials_low": to_ials.diff.low, "vs_ials_high": to_ials.diff.high}
-    return pd.DataFrame(rows).T
 
 
 def report(evaluation: ValEvaluation) -> pd.DataFrame:

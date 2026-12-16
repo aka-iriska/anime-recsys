@@ -21,11 +21,6 @@ class Estimate:
     low: float
     high: float
 
-    @property
-    def significant(self) -> bool:
-        """Интервал не содержит 0 - для разницы это значит «не объясняется шумом»."""
-        return self.low > 0 or self.high < 0
-
 
 @dataclass(frozen=True)
 class Comparison:
@@ -111,31 +106,3 @@ def compare(values: pd.Series, reference: pd.Series) -> Comparison:
     mean, low, high = paired_bootstrap_diff(values, reference)
     diff = Estimate(mean=mean, low=low, high=high)
     return Comparison(value=value, diff=diff)
-
-
-def independent_bootstrap_diff(values_a: pd.Series, values_b: pd.Series, n_boot: int = 2000,
-                               confidence: float = 0.95, seed: int = SEED) -> Estimate:
-    """Разница средних двух НЕЗАВИСИМЫХ групп пользователей и её интервал - как в A/B-тесте.
-
-    В A/B каждый пользователь видит только один вариант, поэтому парных разниц нет: группы
-    перевыбираются с возвращением отдельно, и разброс разницы средних шире, чем в парном
-    сравнении на тех же пользователях (paired_bootstrap_diff).
-
-    :param values_a: Метрика пользователей группы A.
-    :param values_b: Метрика пользователей группы B (другие пользователи).
-    :param n_boot: Сколько раз повторять выборку.
-    :param confidence: Уровень доверия.
-    :param seed: Зерно генератора.
-    :returns: Estimate разницы «a − b».
-    """
-    rng = np.random.default_rng(seed)
-    a = np.asarray(values_a, dtype=float)
-    b = np.asarray(values_b, dtype=float)
-
-    # каждая группа перевыбирается отдельно, разница - по средним
-    means_a = rng.choice(a, size=(n_boot, len(a)), replace=True).mean(axis=1)
-    means_b = rng.choice(b, size=(n_boot, len(b)), replace=True).mean(axis=1)
-    diffs = means_a - means_b
-    tail = (1 - confidence) / 2
-    low, high = np.quantile(diffs, [tail, 1 - tail])
-    return Estimate(mean=float(a.mean() - b.mean()), low=float(low), high=float(high))
