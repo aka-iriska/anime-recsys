@@ -6,30 +6,13 @@ import numpy as np
 import pandas as pd
 
 from core import logs
-from core.settings import EASE, RETRIEVAL
-from serving.retrieval import ALS, AlsParams, AlsRetrieval, EaseParams, EaseRetrieval, Retrieval
+from core.settings import EASE
+from serving.retrieval import EaseParams, EaseRetrieval
 from training.interactions import store
-from training.interactions.matrix import build_matrix
-from training.retrieval import als, ease_mal
+from training.retrieval import ease_mal
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
-
-
-def fit_als_retrieval(rows: pd.DataFrame, item_ids: np.ndarray) -> AlsRetrieval:
-    """iALS по позитивам переданных строк в виде, который понимает выдача.
-
-    :param rows: Строки пользователей, на которых учимся (любой статус).
-    :param item_ids: Отсортированные anime_id каталога.
-    :returns: AlsRetrieval.
-    """
-    positives = rows[rows["is_positive"]]
-    matrix, _ = build_matrix(positives, item_ids)
-    confidence = als.build_confidence_matrix(matrix)
-    model = als.fit_als(confidence, RETRIEVAL.factors)
-    params = AlsParams(alpha=RETRIEVAL.alpha, regularization=RETRIEVAL.regularization, factors=RETRIEVAL.factors)
-    logger.info("iALS: пользователей %s", logs.num(matrix.shape[0]))
-    return AlsRetrieval(model.item_factors, params)
 
 
 def fit_ease_retrieval(table: pd.DataFrame, rows: pd.DataFrame, item_ids: np.ndarray) -> EaseRetrieval:
@@ -47,8 +30,8 @@ def fit_ease_retrieval(table: pd.DataFrame, rows: pd.DataFrame, item_ids: np.nda
     return EaseRetrieval(weights, params)
 
 
-def fit_retrieval(table: pd.DataFrame, catalog: np.ndarray, everyone: bool) -> tuple[Retrieval, np.ndarray]:
-    """Итоговый retrieval (RETRIEVAL.model) для выдачи или симуляции.
+def fit_retrieval(table: pd.DataFrame, catalog: np.ndarray, everyone: bool) -> tuple[EaseRetrieval, np.ndarray]:
+    """Итоговый retrieval EASE с априором MAL для выдачи или симуляции.
 
     :param table: Таблица взаимодействий из config.INTERACTIONS.
     :param catalog: anime_id каталога.
@@ -58,11 +41,6 @@ def fit_retrieval(table: pd.DataFrame, catalog: np.ndarray, everyone: bool) -> t
     """
     item_ids = np.sort(catalog)
     rows = table if everyone else table[table["split"] == "train"]
-
-    # iALS учится на всех пользователях, включая MAL
-    if RETRIEVAL.model == ALS:
-        retrieval = fit_als_retrieval(rows, item_ids)
-        return retrieval, item_ids
 
     # EASE: пользователи сайта ленты, MAL - только через априор
     feed_rows = store.feed_rows(rows)

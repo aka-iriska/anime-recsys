@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import pandas as pd
@@ -75,6 +75,10 @@ def load_rerank(path: Path) -> RerankRules:
     popularity = popularity_table.set_index("anime_id")["popularity"]
     with (path / "settings.json").open(encoding="utf-8") as handle:
         stored = json.load(handle)
+
+    # старый settings.json может хранить убранные с тех пор поля - лишние ключи пропускаем
+    known_fields = {settings_field.name for settings_field in fields(RerankSettings)}
+    stored = {key: value for key, value in stored.items() if key in known_fields}
     settings = RerankSettings(**stored)
 
     # темы - по строке на пару «аниме, тема»

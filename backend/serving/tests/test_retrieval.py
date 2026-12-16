@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from serving.retrieval import AlsParams, AlsRetrieval, EaseParams, EaseRetrieval, load_retrieval, save_retrieval
+from serving.retrieval import EaseParams, EaseRetrieval, load_retrieval, save_retrieval
 
 WEIGHTS = np.array([
     [0.0, 0.8, 0.1, 0.0],
@@ -27,14 +27,11 @@ def test_ease_reason_is_largest_contribution():
 
 
 def test_similarity_is_cosine():
-    """Близость аниме с собой равна 1 у обеих моделей."""
+    """Близость аниме с собой равна 1."""
     ease = EaseRetrieval(WEIGHTS, EaseParams(negative_weight=0.5))
-    factors = np.array([[1.0, 0.0], [0.6, 0.8], [0.0, 2.0], [-1.0, 0.0]])
-    als = AlsRetrieval(factors, AlsParams(alpha=10.0, regularization=0.1, factors=2))
-    for retrieval in (ease, als):
-        similarity = retrieval.similarity([0, 1, 2, 3], [0, 1, 2, 3])
-        assert np.allclose(np.diag(similarity), 1.0, atol=1e-6)
-        assert similarity.max() <= 1.0 + 1e-6
+    similarity = ease.similarity([0, 1, 2, 3], [0, 1, 2, 3])
+    assert np.allclose(np.diag(similarity), 1.0, atol=1e-6)
+    assert similarity.max() <= 1.0 + 1e-6
 
 
 def test_save_and_load_round_trip(tmp_path):

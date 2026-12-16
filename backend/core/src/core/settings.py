@@ -53,23 +53,12 @@ class ProtocolSettings:
 
 @dataclass(frozen=True)
 class RetrievalSettings:
-    """Retrieval для ленты: iALS (E05) и число кандидатов для ranking.
+    """Retrieval для ленты: число кандидатов для ranking.
 
-    :cvar factors: Длина векторов iALS.
-    :cvar alpha: Уверенность просмотра (implicit умножает значение клетки на alpha).
-    :cvar regularization: Штраф за размер векторов.
-    :cvar iterations: Число чередований «пользователи / аниме».
     :cvar n_candidates: Сколько кандидатов retrieval передаёт в ranking.
-    :cvar model: Чем отбирать кандидатов для ranking и в выдаче: "ials" или "ease_mal" (EASE с
-        априором MAL, E15; принят по E16).
     """
 
-    factors: int = 128
-    alpha: float = 5.0
-    regularization: float = 0.01
-    iterations: int = 15
     n_candidates: int = 100
-    model: str = "ease_mal"
 
 
 @dataclass(frozen=True)
@@ -120,9 +109,6 @@ class RerankSettings:
         стольких лет назад: пользователь успел бы его посмотреть, но его нет в списке (отзыв друзей, этап 2).
     :cvar stale_sequel_weight: Понижение давно вышедшего продолжения досмотренного в единицах стандартного
         отклонения; 0 - без понижения (E19).
-    :cvar taste_count: На сколько вкусов делить историю для квот ленты (serving.tastes); 0 - без квот (E20).
-    :cvar min_taste_size: В среднем не меньше стольких аниме истории на вкус: при короткой истории вкусов
-        меньше, при одном вкусе квот нет.
     :cvar max_per_theme: Не больше стольких аниме одной темы Shikimori (исэкай, школа...) на странице
         ленты; аниме с несколькими темами занимает место в каждой; None - без лимита. 2 убирает повторы
         3+ раз почти без потери ndcg@10 (E22).
@@ -133,8 +119,6 @@ class RerankSettings:
     popularity_weight: float = 0.7
     stale_sequel_years: float = 2.0
     stale_sequel_weight: float = 1.0
-    taste_count: int = 0
-    min_taste_size: int = 3
     max_per_theme: int | None = 2
 
 

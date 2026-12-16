@@ -9,10 +9,18 @@ import pandas as pd
 from core import feedback, logs
 from core.catalog import franchise
 from core.settings import RerankSettings
+from serving.artifacts import (
+    RANKER_ARTIFACTS,
+    RERANK_ARTIFACTS,
+    RETRIEVAL_ARTIFACTS,
+    load_ranker,
+    load_rerank,
+)
 from serving.recommender import Recommender
+from serving.retrieval import load_retrieval
 from training.evaluation import protocol, stats
 from training.interactions import store
-from training.simulation.feedback import simulation_recommender
+from training.retrieval.final import fit_retrieval
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -22,7 +30,6 @@ SEQUEL = "sequel"  # связь «продолжение» из franchise.load_a
 INFLUENCE_SAMPLE = 10  # сколько аниме истории каждого пользователя проверяем на влияние
 SEED = 42
 HIT_COUNT = 100  # «хит» - одно из стольких самых популярных аниме каталога
-COVERAGE_TASTES = 5  # на сколько вкусов делить историю для метрики покрытия (не зависит от квот варианта)
 THEME_REPEAT = 3  # тема «повторяется» на странице, если на ней столько аниме этой темы или больше
 # «сегодня» для офлайн-оценки: списки собраны в ноябре 2025 - феврале 2026, возраст аниме считаем от этой даты
 REFERENCE_DATE = pd.Timestamp("2026-01-01")
@@ -226,34 +233,6 @@ def influence(recommender: Recommender, feeds: list[UserFeed], sample: int = INF
     return result
 
 
-def taste_coverage(recommender: Recommender, feeds: list[UserFeed], n_tastes: int = COVERAGE_TASTES) -> pd.DataFrame:
-    """Покрытие вкусов истории: сколько групп похожего в истории представлено хотя бы одним местом ленты.
-
-    История делится на вкусы так же, как для квот (Recommender.history_tastes), место ленты относится
-    к вкусу аниме истории из причины его показа. Пользователи с одним вкусом не входят.
-
-    :param recommender: Сервис выдачи (нужны retrieval и причины показа).
-    :param feeds: Результат build_feeds.
-    :param n_tastes: На сколько вкусов делить историю.
-    :returns: DataFrame с индексом user_id: tastes_covered (доля вкусов), history_covered (доля истории
-        во вкусах, попавших в ленту).
-    """
-    rows = {}
-    for user in feeds:
-        history = recommender.catalog_history(user.signals.positives)
-        history_tastes = recommender.history_tastes(history, n_tastes)
-        if history_tastes.max() == 0 or len(user.feed) == 0:
-            continue
-
-        # вкусы мест ленты и их доля
-        feed_tastes = recommender.candidate_tastes(user.feed, history, history_tastes)
-        covered = np.unique(feed_tastes)
-        sizes = np.bincount(history_tastes)
-        rows[user.user_id] = {"tastes_covered": len(covered) / len(sizes),
-                              "history_covered": sizes[covered].sum() / sizes.sum()}
-    return pd.DataFrame.from_dict(rows, orient="index").sort_index()
-
-
 def theme_repeats(feeds: list[UserFeed], theme_of: dict[int, frozenset[int]], k: int = K) -> pd.DataFrame:
     """Повторы тем Shikimori на страницах ленты: сколько аниме самой частой темы и часто ли тема набирает THEME_REPEAT.
 
@@ -290,8 +269,7 @@ def user_metrics(feeds: list[UserFeed], cases: dict, links: pd.DataFrame, influe
     :param cases: protocol.build_cases той же группы.
     :param links: franchise.load_anime_links().
     :param influence_rows: Результат influence.
-    :param recommender: Сервис выдачи, которым построены ленты; если задан - ещё покрытие вкусов истории
-        и повторы тем на страницах.
+    :param recommender: Сервис выдачи, которым построены ленты; если задан - ещё повторы тем на страницах.
     :param k: Глубина ленты для точности (K - одна страница).
     :returns: DataFrame с индексом user_id (NaN там, где метрика для пользователя не определена).
     """
@@ -308,9 +286,6 @@ def user_metrics(feeds: list[UserFeed], cases: dict, links: pd.DataFrame, influe
         "мест меняется без одного аниме истории": influence_rows.groupby("user_id")["changed"].mean(),
     }
     if recommender is not None:
-        coverage = taste_coverage(recommender, feeds)
-        columns["покрыто вкусов истории"] = coverage["tastes_covered"]
-        columns["покрыто истории по вкусам"] = coverage["history_covered"]
         repeats = theme_repeats(feeds, recommender.rules.theme_of)
         columns["аниме самой частой темы на странице"] = repeats["max_theme"]
         columns[f"доля страниц с темой {THEME_REPEAT}+ раз"] = repeats["repeat_share"]
@@ -352,13 +327,44 @@ def page_profile(feeds: list[UserFeed], links: pd.DataFrame, hits: set[int], k: 
     return pd.DataFrame(rows).groupby("страница").mean()
 
 
+def train_only_recommender(table: pd.DataFrame, catalog: np.ndarray) -> tuple[Recommender, pd.Series]:
+    """Сервис выдачи без утечки: те же классы, что в продукте, но модели не видели пользователей группы.
+
+    Итоговый retrieval из models/retrieval_v0 обучен на всех пользователях (в том числе на спрятанных
+    ответах test), поэтому здесь он переобучается на train-пользователях, как в E09.
+    CatBoost из models/ranker_v0 и так обучен только на train-кандидатах. Популярность в
+    правилах ленты - тоже по train-пользователям.
+
+    :param table: Таблица взаимодействий из config.INTERACTIONS.
+    :param catalog: Массив anime_id каталога.
+    :returns: (Recommender, число train-зрителей каждого аниме каталога).
+    """
+    # retrieval по train-пользователям
+    retrieval, item_ids = fit_retrieval(table, catalog, everyone=False)
+
+    # справочник, CatBoost, правила - из артефактов выдачи
+    _, exported_ids, anime = load_retrieval(RETRIEVAL_ARTIFACTS)
+    if not np.array_equal(exported_ids, item_ids):
+        raise ValueError("Каталог артефактов не совпадает с каталогом протокола: пересоберите export_models")
+    ranker = load_ranker(RANKER_ARTIFACTS)
+    rules = load_rerank(RERANK_ARTIFACTS)
+
+    # популярность - число train-зрителей (как признак CatBoost), а не всех пользователей
+    is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
+    viewers = table[is_train_completed].groupby("anime_id")["user_id"].nunique()
+    viewers = viewers.reindex(item_ids, fill_value=0)
+    rules = replace(rules, popularity=np.log1p(viewers).astype(float))
+    recommender = Recommender(retrieval, item_ids, anime, ranker, rules)
+    return recommender, viewers
+
+
 def evaluation_recommender() -> tuple[Recommender, pd.DataFrame]:
-    """Выдача для офлайн-оценки: retrieval по train (как в симуляции E10), «сегодня» - дата сбора списков.
+    """Выдача для офлайн-оценки: retrieval по train (train_only_recommender), «сегодня» - дата сбора списков.
 
     :returns: (Recommender, таблица взаимодействий).
     """
     table, catalog = store.load_interactions()
-    recommender, _ = simulation_recommender(table, catalog)
+    recommender, _ = train_only_recommender(table, catalog)
     recommender.today = REFERENCE_DATE
     return recommender, table
 
@@ -432,7 +438,7 @@ def compare_variants(recommender: Recommender, signals: dict[int, feedback.UserS
 def prepare(group: str = "val") -> tuple[Recommender, list[UserFeed], dict, pd.DataFrame]:
     """Выдача, ленты пользователей группы, спрятанные ответы и связи каталога.
 
-    Выдача та же, что в продукте, но retrieval обучен только на train (как в симуляции E10).
+    Выдача та же, что в продукте, но retrieval обучен только на train (train_only_recommender).
 
     :param group: "val" (по умолчанию) или "test".
     :returns: (recommender, feeds, cases, links).
