@@ -38,7 +38,7 @@ class ProtocolSettings:
     kept_kinds: tuple[str, ...] = ("tv", "movie", "ova", "ona", "special", "tv_special")
     min_completed_per_anime: int = 5
     main_positive: str = "p_liked"
-    inherit_split_from: str | None = "interactions_v2"
+    inherit_split_from: str | None = None
     extra_train_from: str | None = "mal_v1"
     extra_user_offset: int = 10_000_000
     feed_source: str = "shikimori"
