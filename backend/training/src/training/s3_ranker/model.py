@@ -180,8 +180,8 @@ def train_ranker(train_pool: Pool, params: dict | None = None, eval_pool: Pool |
     params = {**defaults, **overrides}
 
     model = CatBoostRanker(
-        loss_function=RANKING.loss,
-        eval_metric="NDCG:top=10",
+        loss_function=params.pop("loss_function", RANKING.loss),
+        eval_metric=params.pop("eval_metric", "NDCG:top=10"),
         verbose=False,
         allow_writing_files=False,  # не создавать папку catboost_info с логами
         **params,

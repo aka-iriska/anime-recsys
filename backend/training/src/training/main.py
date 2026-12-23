@@ -6,7 +6,8 @@ from core import config, logs
 from training import export
 from training.s0_data import download, mal, shikimori
 from training.s1_protocol import prepare
-from training.s3_ranker import dataset, model
+from training.s2_candidates import temporal_eval
+from training.s3_ranker import dataset, model, temporal_groups, temporal_ranker
 from training.s4_rerank import evaluate
 from training.s5_evaluation import feed_metrics, final_test
 
@@ -39,11 +40,20 @@ def run_export() -> None:
     export.export_all()
 
 
-MODES = {"data": run_data, "validate": run_validate, "test": run_test, "export": run_export}
+MODES = {
+    "data": run_data,
+    "candidates": temporal_eval.run,
+    "weights": temporal_eval.compare_weights,
+    "groups": temporal_groups.run,
+    "ranker": temporal_ranker.run,
+    "validate": run_validate,
+    "test": run_test,
+    "export": run_export,
+}
 
 
 def main() -> None:
-    """Точка входа training: python -m training.main <data|validate|test|export>."""
+    """Запускает выбранный этап, включая проверку кандидатов на временном срезе."""
     parser = argparse.ArgumentParser(description="Этапы обучения: s0_data .. s5_evaluation")
     parser.add_argument("mode", choices=sorted(MODES))
     args = parser.parse_args()

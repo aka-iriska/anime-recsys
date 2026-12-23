@@ -5,6 +5,31 @@ from typing import Sequence
 import numpy as np
 
 
+def graded_dcg(labels: Sequence[int]) -> float:
+    """Суммирует усиления 2^r - 1 с логарифмической скидкой за позицию."""
+    grades = np.asarray(labels, dtype=float)
+    gains = np.exp2(grades) - 1
+    discounts = np.log2(np.arange(len(grades)) + 2)
+    return float(np.sum(gains / discounts))
+
+
+def graded_ndcg_at_k(ranked: Sequence[int], targets: dict[int, int], k: int) -> float:
+    """Сравнивает выдачу с идеалом по всем ответам каталога, включая пропуски генератора."""
+    if k <= 0:
+        raise ValueError("k должно быть положительным")
+    top = ranked[:k]
+    if len(set(top)) != len(top):
+        raise ValueError("Повтор тайтла в выдаче")
+
+    # Явные негативы и неизвестные ответы не добавляют полезности.
+    relevant = {item: int(r) for item, r in targets.items() if r > 0}
+    ideal = sorted(relevant.values(), reverse=True)[:k]
+    if not ideal:
+        return 0.0
+    actual = [relevant.get(item, 0) for item in top]
+    return graded_dcg(actual) / graded_dcg(ideal)
+
+
 def recall_at_k(ranked: Sequence[int], targets: set[int], k: int) -> float:
     """Доля спрятанных позитивов, попавших в первые k позиций.
 
