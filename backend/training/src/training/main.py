@@ -4,10 +4,10 @@ import argparse
 
 from core import config, logs
 from training import export
-from training.s0_data import download, mal, shikimori
-from training.s1_protocol import prepare
-from training.s2_candidates import temporal_eval
-from training.s3_ranker import dataset, model, temporal_groups, temporal_ranker
+from training.s0_data import cohort, download, mal, shikimori
+from training.s1_protocol import expansion, prepare
+from training.s2_candidates import content, temporal_eval
+from training.s3_ranker import dataset, model, recency, temporal_groups, temporal_ranker
 from training.s4_rerank import evaluate
 from training.s5_evaluation import feed_metrics, final_test
 
@@ -46,6 +46,10 @@ MODES = {
     "weights": temporal_eval.compare_weights,
     "groups": temporal_groups.run,
     "ranker": temporal_ranker.run,
+    "recency": recency.run,
+    "collection": cohort.run,
+    "freeze": expansion.run,
+    "content": content.run,
     "validate": run_validate,
     "test": run_test,
     "export": run_export,

@@ -51,7 +51,7 @@ def add_matches(rows, positives):
     return rows
 
 
-def window_features(name):
+def window_features(name, enrich=None):
     """Заново обучает EASE до границы окна и раскрывает ответы после расчёта признаков."""
     table, start, end = temporal.load_window(name)
     history, positives, targets, _ = temporal_eval.validation_groups(table)
@@ -65,6 +65,8 @@ def window_features(name):
     # Профиль и статистики считаем в пределах доступного каталога.
     features = aggregates(rows, history)
     features = add_matches(features, positives)
+    if enrich is not None:
+        features, targets = enrich(features, table[table.part == "history"], start, targets)
     return temporal_groups.label_candidates(features, table), targets
 
 

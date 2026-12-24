@@ -27,4 +27,5 @@ RANKING = RankingSettings()
 
 # Одинаковый бюджет на каждое сравнение без подбора по окну B.
 TEMPORAL_ITERATIONS = 100
+RECENT_DAYS = 90
 GRADED_LOSS = "YetiRank:mode=NDCG;top=10;dcg_type=Exp;dcg_denominator=LogPosition"

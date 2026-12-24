@@ -22,3 +22,6 @@ class EaseSettings:
 
 
 EASE = EaseSettings()
+
+# E28: первые 80 мест сохраняем за EASE, остальные заполняем по содержанию.
+CONTENT_SLOTS = 20
