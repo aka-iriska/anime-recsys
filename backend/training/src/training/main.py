@@ -4,7 +4,7 @@ import argparse
 
 from core import config, logs
 from training import export
-from training.s0_data import cohort, download, mal, shikimori
+from training.s0_data import cohort, download, mal, mramazan, shikimori
 from training.s1_protocol import expansion, prepare
 from training.s2_candidates import content, temporal_eval
 from training.s3_ranker import dataset, model, recency, semantic, temporal_groups, temporal_ranker
@@ -49,6 +49,7 @@ MODES = {
     "recency": recency.run,
     "semantic": semantic.run,
     "collection": cohort.run,
+    "external-audit": mramazan.run,
     "freeze": expansion.run,
     "content": content.run,
     "sbert": content.run_sbert,

@@ -1,0 +1,150 @@
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import pandas as pd
+
+from core import config
+from core.validation import require
+from training.s0_data.shikimori import sha256
+
+REVISION = "6d0f78003440a90ca9a417389f13c47387f0c942"
+CHECKSUMS = {
+    "animes.csv": "5bec78930e6e7633156046338947954c7e619d9615116bec13d9fc4e04221175",
+    "ratings.csv": "2ee00f83262cd4cdb2d4a0f1661545307ccc956b01314df0d5e5232433339e68",
+}
+CHUNK_SIZE = 1_000_000
+PARTITIONS = 32
+
+
+def catalog_mapping(external: pd.DataFrame, local: pd.DataFrame) -> pd.DataFrame:
+    """Сопоставляет тайтлы через MAL ID, сохраняя несовпавшие строки для аудита.
+
+    :param external: Каталог mramazan с animeID и mal_url.
+    :param local: Каталог Shikimori с anime_id и mal_id.
+    :returns: Таблица внешнего ID, MAL ID и локального ID, если он найден.
+    """
+    # Внешний animeID не совпадает с номером страницы MyAnimeList.
+    require(external.animeID.is_unique, "Повтор animeID")
+    require(external.animeID.gt(0).all(), "Некорректный animeID")
+    pattern = r"^https://myanimelist\.net/anime/([1-9]\d*)(?:/.*)?$"
+    ids = external.mal_url.str.extract(pattern, expand=False)
+    require(ids.notna().all(), "Не удалось извлечь MAL ID")
+
+    # Не допускаем неоднозначных связей или размножения строк при объединении.
+    links = external[["animeID"]].copy()
+    links["mal_id"] = ids.astype("int64")
+    require(links.mal_id.is_unique, "Повтор внешнего MAL ID")
+    require(local.anime_id.is_unique, "Повтор anime_id Shikimori")
+    known = local.dropna(subset=["mal_id"])
+    require(known.mal_id.is_unique, "Повтор MAL ID Shikimori")
+    result = links.merge(known, on="mal_id", how="left", validate="one_to_one")
+    result["anime_id"] = result.anime_id.astype("Int64")
+    return result
+
+
+def user_blocks(path: Path, size: int = CHUNK_SIZE) -> Iterator[pd.DataFrame]:
+    """Группирует оценки на диске по остатку от деления userID.
+
+    :param path: Исходный ratings.csv.
+    :param size: Число строк за одно чтение.
+    :returns: Блоки с полными списками пользователей независимо от порядка строк.
+    """
+    # Целочисленная схема исключает пропуски и дробные значения.
+    columns = ["userID", "animeID", "rating"]
+    header = pd.read_csv(path, nrows=0)
+    require(header.columns.tolist() == columns, "Изменилась схема ratings.csv")
+
+    # Все появления одной пары попадают в один временный файл.
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        with pd.read_csv(path, chunksize=size, dtype="int64") as reader:
+            for chunk in reader:
+                require(chunk.userID.gt(0).all(), "Некорректный userID")
+                buckets = chunk.userID % PARTITIONS
+                for index, rows in chunk.groupby(buckets, sort=False):
+                    target = root / str(index)
+                    with target.open("ab") as stream:
+                        rows.to_numpy().tofile(stream)
+
+        # Читаем по одной части, сохраняя исходный порядок столбцов.
+        for target in root.iterdir():
+            values = np.fromfile(target, dtype="int64")
+            matrix = values.reshape(-1, len(columns))
+            yield pd.DataFrame(matrix, columns=columns)
+
+
+def audit_ratings(blocks: Iterator[pd.DataFrame], mapping: pd.DataFrame) -> dict:
+    """Проверяет пары и собирает распределение оценок без присвоения меток.
+
+    :param blocks: Полные списки пользователей из user_blocks.
+    :param mapping: Сопоставление каталогов из catalog_mapping.
+    :returns: Счётчики строк, пользователей, повторов и оценок от 0 до 10.
+    """
+    # Различаем неизвестный внешний ID и известный тайтл без пары в Shikimori.
+    matched = mapping.set_index("animeID").anime_id.notna()
+    histogram = np.zeros(11, dtype=np.int64)
+    users = duplicates = mapped_rows = mapped_users = 0
+    observed = set()
+
+    for block in blocks:
+        # Каждый пользователь встречается только в одном блоке.
+        require(block.rating.between(0, 10).all(), "Оценка вне диапазона 0-10")
+        flags = block.animeID.map(matched)
+        require(flags.notna().all(), "Неизвестный animeID в ratings.csv")
+        repeated = block.duplicated(["userID", "animeID"])
+        duplicates += int(repeated.sum())
+
+        # Сохраняем полную шкалу, в том числе нулевые значения.
+        users += block.userID.nunique()
+        observed.update(block.animeID.unique())
+        histogram += np.bincount(block.rating, minlength=11)
+        mapped_rows += int(flags.sum())
+        mapped_users += block.loc[flags, "userID"].nunique()
+
+    require(users > 0, "Выгрузка оценок пуста")
+    return {
+        "rows": int(histogram.sum()),
+        "users": int(users),
+        "rated_titles": len(observed),
+        "duplicate_rows": duplicates,
+        "matched_rows": mapped_rows,
+        "matched_users": int(mapped_users),
+        "rating_counts": dict(enumerate(histogram.tolist())),
+    }
+
+
+def run() -> None:
+    """Проверяет исходники E29 и пишет отдельный отчёт без запуска обучения."""
+    # Проверяем байты файлов относительно зафиксированной ревизии Hugging Face.
+    source = config.RAW / f"mramazan_{REVISION[:7]}"
+    for name, checksum in CHECKSUMS.items():
+        actual = sha256(source / name)
+        require(actual == checksum, f"Контрольная сумма {name} не совпадает")
+
+    # Сопоставляем полный каталог v1, не используя ответы валидации.
+    external = pd.read_csv(source / "animes.csv", usecols=["animeID", "mal_url"], dtype={"animeID": "int64"})
+    local = pd.read_csv(config.SOURCE / "anime.csv", usecols=["anime_id", "mal_id"])
+    mapping = catalog_mapping(external, local)
+    blocks = user_blocks(source / "ratings.csv")
+    counts = audit_ratings(blocks, mapping)
+
+    # Отсутствие дат не позволяет установить доступность отдельных оценок на срезе.
+    report = {
+        "revision": REVISION,
+        "sha256": CHECKSUMS,
+        "external_titles": len(mapping),
+        "shikimori_titles": len(local),
+        "matched_titles": int(mapping.anime_id.notna().sum()),
+        "interaction_timestamps": False,
+        "temporal_eligibility": "unverified",
+        **counts,
+    }
+    output = config.PROCESSED / "mramazan_audit_v1"
+    output.mkdir(exist_ok=True)
+    mapping.to_csv(output / "catalog_mapping.csv", index=False)
+    summary = json.dumps(report, indent=2)
+    (output / "audit.json").write_text(summary, encoding="utf-8")
+    print(summary)
