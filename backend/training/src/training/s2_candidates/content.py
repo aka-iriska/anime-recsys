@@ -1,9 +1,10 @@
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
+from threadpoolctl import threadpool_limits
 
 from core import config
-from training.s2_candidates import temporal_eval
+from training.s2_candidates import embeddings, temporal_eval
 from training.s2_candidates.config import CONTENT_SLOTS
 
 
@@ -66,10 +67,10 @@ def tfidf_vectors(binary: csr_matrix) -> csr_matrix:
     return normalized.tocsr()
 
 
-def cosine_scores(vectors: csr_matrix, liked: np.ndarray) -> np.ndarray:
+def cosine_scores(vectors: csr_matrix | np.ndarray, liked: np.ndarray) -> np.ndarray:
     """Сравнивает тайтлы с направлением суммы позитивных векторов.
 
-    :param vectors: Нормированные строки TF-IDF.
+    :param vectors: Нормированные строки TF-IDF или Sentence-BERT.
     :param liked: Индексы позитивных тайтлов в каталоге.
     :returns: Косинусные сходства или минус бесконечность для пустого профиля.
     """
@@ -128,7 +129,12 @@ def hybrid(ease_top: np.ndarray, content_top: np.ndarray, slots: int = CONTENT_S
 
 
 def candidate_lists(
-    profile: pd.DataFrame, items: np.ndarray, weights: np.ndarray, binary: csr_matrix, vectors: csr_matrix
+    profile: pd.DataFrame,
+    items: np.ndarray,
+    weights: np.ndarray,
+    binary: csr_matrix,
+    vectors: csr_matrix,
+    semantic: np.ndarray | None = None,
 ) -> dict[str, list[int]]:
     """Генерирует пять списков без доступа к ответам окна.
 
@@ -137,6 +143,7 @@ def candidate_lists(
     :param weights: Матрица EASE из E23.
     :param binary: Бинарные теги каталога.
     :param vectors: Нормированные TF-IDF признаки.
+    :param semantic: Векторы описаний для E28.1, в E28 сравниваем с Жаккаром.
     :returns: ID кандидатов по моделям.
     """
     # Только позитивы формируют профиль, весь известный список исключается.
@@ -148,8 +155,18 @@ def candidate_lists(
     scores = {
         "ease": weights[liked].sum(axis=0),
         "content": cosine_scores(vectors, liked),
-        "jaccard": jaccard_scores(binary, liked),
     }
+    if semantic is None:
+        alternative = "jaccard"
+        scores[alternative] = jaccard_scores(binary, liked)
+    else:
+        # У пустого описания нет сходства даже при отрицательных баллах других тайтлов.
+        alternative = "sbert"
+        values = cosine_scores(semantic, liked)
+        values[~semantic.any(axis=1)] = -np.inf
+        scores[alternative] = values
+
+    # Одинаково исключаем историю и разрешаем ничьи.
     lists = {}
     for name, values in scores.items():
         positions = temporal_eval.unseen_top(values, known)
@@ -158,10 +175,10 @@ def candidate_lists(
     # Для обоих гибридов фиксируем один бюджет кандидатов.
     base = lists["ease"]
     mixed = hybrid(base, lists["content"])
-    mixed_jaccard = hybrid(base, lists["jaccard"])
+    mixed_alternative = hybrid(base, lists[alternative])
     result = {name: top.tolist() for name, top in lists.items()}
     result["hybrid"] = mixed
-    result["hybrid_jaccard"] = mixed_jaccard
+    result[f"hybrid_{alternative}"] = mixed_alternative
     return result
 
 
@@ -192,7 +209,12 @@ def compare_hits(lists: dict[str, list[int]], relevant: set[int]) -> list[dict]:
 
 
 def evaluate(
-    history: pd.DataFrame, targets: pd.DataFrame, items: np.ndarray, weights: np.ndarray, binary: csr_matrix
+    history: pd.DataFrame,
+    targets: pd.DataFrame,
+    items: np.ndarray,
+    weights: np.ndarray,
+    binary: csr_matrix,
+    semantic: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Оценивает генераторы на одних пользователях и ответах B.
 
@@ -201,6 +223,7 @@ def evaluate(
     :param items: Отсортированные ID каталога.
     :param weights: Матрица EASE в порядке items.
     :param binary: Матрица тегов в том же порядке.
+    :param semantic: Матрица описаний в порядке items для эксперимента E28.1.
     :returns: Метрики каждой пары пользователь-модель.
     """
     # Индексируем историю и вычисляем IDF один раз для всех пользователей.
@@ -211,7 +234,7 @@ def evaluate(
     # Сначала замораживаем выдачу, затем раскрываем ответы.
     for user, answers in targets.groupby("user_id"):
         profile = history.iloc[profiles[user]]
-        lists = candidate_lists(profile, items, weights, binary, vectors)
+        lists = candidate_lists(profile, items, weights, binary, vectors, semantic)
         relevant = set(answers.anime_id)
         for row in compare_hits(lists, relevant):
             records.append({"user_id": user, **row})
@@ -245,8 +268,11 @@ def summarize(results: pd.DataFrame, catalog_size: int) -> pd.DataFrame:
     return summary
 
 
-def run() -> None:
-    """Сравнивает EASE, TF-IDF, Жаккара и два гибрида на зафиксированном окне B."""
+def run_comparison(use_sbert: bool) -> None:
+    """Запускает сравнение на фиксированном окне B.
+
+    :param use_sbert: Заменить Жаккара на Sentence-BERT и сохранить отдельный отчёт E28.1.
+    """
     # Проверяем согласованность весов E23 с каталогом E27.
     folder = config.PROCESSED / "ease_v1_window_b"
     reference = config.PROCESSED / "e27_reference"
@@ -264,11 +290,28 @@ def run() -> None:
     tags = load_tags()
     binary = binary_tags(items, tags)
 
-    # Записываем индивидуальные результаты и сводку отдельно.
-    results = evaluate(history, targets, items, weights, binary)
-    summary = summarize(results, len(items))
-    output = config.PROCESSED / "e28"
+    # Разделяем артефакты разных экспериментов.
+    experiment = "e28_1" if use_sbert else "e28"
+    output = config.PROCESSED / experiment
     output.mkdir(exist_ok=True)
+    semantic = embeddings.catalog_vectors(items, output) if use_sbert else None
+
+    # Не создаём пул потоков BLAS для каждого пользовательского профиля.
+    with threadpool_limits(limits=1, user_api="blas"):
+        results = evaluate(history, targets, items, weights, binary, semantic)
+    summary = summarize(results, len(items))
+
+    # Записываем индивидуальные результаты и сводку отдельно.
     results.drop(columns="candidates").to_csv(output / "users.csv", index=False)
     summary.to_csv(output / "metrics.csv")
     print(summary.to_string())
+
+
+def run() -> None:
+    """Сравнивает EASE, TF-IDF, Жаккара и два гибрида в E28."""
+    run_comparison(use_sbert=False)
+
+
+def run_sbert() -> None:
+    """Сравнивает EASE, TF-IDF, Sentence-BERT и два гибрида в E28.1."""
+    run_comparison(use_sbert=True)

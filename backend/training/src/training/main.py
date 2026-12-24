@@ -50,6 +50,7 @@ MODES = {
     "collection": cohort.run,
     "freeze": expansion.run,
     "content": content.run,
+    "sbert": content.run_sbert,
     "validate": run_validate,
     "test": run_test,
     "export": run_export,

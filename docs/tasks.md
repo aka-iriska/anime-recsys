@@ -224,6 +224,7 @@ CatBoost YetiRank и правила ленты (вариант A). Эта цеп
       Команда `uv run python -m training.main freeze` фиксирует даты A/B, каталог и ответы B
       в `data/processed/e27_reference` по артефактам candidates, groups и ranker на v1.
 - [x] [E28](../backend/notebooks/02_candidates.ipynb). На v1 гибрид 80+20 добавил 31 позитив и вытеснил 76. Оставляем EASE.
+- [x] [E28.1](../backend/notebooks/02_candidates.ipynb). Гибрид EASE и Sentence-BERT добавил 13 позитивов и вытеснил 77. Оставляем EASE.
 - [ ] E29. Проверить пользу предобучения на внешних оценках mramazan (148 млн строк).
       Сначала проверить ID, дубли, шкалу, даты и доступность снимка до среза.
 - [ ] E30. Сопоставить AnimeRecBERT и EASE по полному каталогу на одних срезах.

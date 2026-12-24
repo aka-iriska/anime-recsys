@@ -25,3 +25,8 @@ EASE = EaseSettings()
 
 # E28: первые 80 мест сохраняем за EASE, остальные заполняем по содержанию.
 CONTENT_SLOTS = 20
+
+SBERT_REPO = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+SBERT_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+SBERT_WEIGHTS = "onnx/model_quint8_avx2.onnx"
+SBERT_BATCH_SIZE = 32
