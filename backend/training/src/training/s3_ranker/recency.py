@@ -48,8 +48,31 @@ def mark_familiar(rows, known, names):
     return rows.assign(familiar=pd.MultiIndex.from_frame(pairs[keys]).isin(known))
 
 
-def enrich(rows, history, start, targets):
-    """Добавляет признаки E26 и отметку знакомой франшизы для диагностики."""
+def load_ages(start: pd.Timestamp) -> pd.Series:
+    """Возвращает давность событий пар пользователь-аниме строго до начала окна."""
+    columns = KEYS + ["event_at"]
+    events = pd.read_csv(config.SOURCE / "user_anime_history.csv", usecols=columns)
+    events["event_at"] = pd.to_datetime(events.event_at, utc=True)
+    return event_ages(events, start)
+
+
+def enrich(
+    rows: pd.DataFrame,
+    history: pd.DataFrame,
+    start: pd.Timestamp,
+    targets: pd.DataFrame,
+    ages: pd.Series | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Добавляет признаки E26 и отметку знакомой франшизы для диагностики.
+
+    :param rows: Кандидаты EASE с признаками E25.
+    :param history: Записи списка до среза.
+    :param start: Левая граница окна.
+    :param targets: Ответы для расчёта метрик.
+    :param ages: Давность на тот же срез, если уже рассчитана.
+    :returns: Кандидаты и ответы с отметкой знакомой франшизы.
+    """
+    # Проверяем вход перед построением связей с досмотренными тайтлами.
     if not history.part.eq("history").all():
         raise ValueError("В истории есть будущие ответы")
     completed = history.loc[history.status.isin(FINISHED), KEYS]
@@ -65,9 +88,8 @@ def enrich(rows, history, start, targets):
     targets = mark_familiar(targets, pairs, names)
 
     # Используем только события до среза. Жанры отделяем от тем и демографии.
-    events = pd.read_csv(config.SOURCE / "user_anime_history.csv", usecols=KEYS + ["event_at"])
-    events["event_at"] = pd.to_datetime(events.event_at, utc=True)
-    ages = event_ages(events, start)
+    if ages is None:
+        ages = load_ages(start)
     kinds = pd.read_csv(config.SOURCE / "genres.csv")
     genres = load_anime_genres()
     genres = genres[genres.genre_id.isin(kinds.loc[kinds.kind == "genre", "genre_id"])]

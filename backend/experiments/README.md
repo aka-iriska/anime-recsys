@@ -2,6 +2,8 @@
 
 E01-E22 сохранены в истории Git.
 
+[E28.2. Семантика в CatBoost](../notebooks/03_ranker.ipynb). shikimori_v1, A → B, 513 пользователей. NDCG@10 E26 0,08989, с recent_cosine 0,09496, со всеми тремя признаками 0,09066. Для recent_cosine парный 95% интервал разницы включает ноль. Повторить на E27.
+
 [E28.1. Sentence-BERT по описаниям](../notebooks/02_candidates.ipynb). shikimori_v1, B, 513 пользователей. Recall@100 для MiniLM / TF-IDF по тегам / EASE / гибрида EASE + MiniLM составил 0,03545 / 0,06272 / 0,32118 / 0,29526. Оставили EASE.
 
 [E28. Контентный генератор](../notebooks/02_candidates.ipynb). shikimori_v1, B, 513 пользователей. Recall@100 для бинарного EASE / TF-IDF / гибрида 80+20 составил 0,32118 / 0,06272 / 0,30212. Гибрид добавил 31 позитив и вытеснил 76.

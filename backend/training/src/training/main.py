@@ -7,7 +7,7 @@ from training import export
 from training.s0_data import cohort, download, mal, shikimori
 from training.s1_protocol import expansion, prepare
 from training.s2_candidates import content, temporal_eval
-from training.s3_ranker import dataset, model, recency, temporal_groups, temporal_ranker
+from training.s3_ranker import dataset, model, recency, semantic, temporal_groups, temporal_ranker
 from training.s4_rerank import evaluate
 from training.s5_evaluation import feed_metrics, final_test
 
@@ -47,6 +47,7 @@ MODES = {
     "groups": temporal_groups.run,
     "ranker": temporal_ranker.run,
     "recency": recency.run,
+    "semantic": semantic.run,
     "collection": cohort.run,
     "freeze": expansion.run,
     "content": content.run,

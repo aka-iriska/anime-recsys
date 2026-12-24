@@ -225,6 +225,7 @@ CatBoost YetiRank и правила ленты (вариант A). Эта цеп
       в `data/processed/e27_reference` по артефактам candidates, groups и ranker на v1.
 - [x] [E28](../backend/notebooks/02_candidates.ipynb). На v1 гибрид 80+20 добавил 31 позитив и вытеснил 76. Оставляем EASE.
 - [x] [E28.1](../backend/notebooks/02_candidates.ipynb). Гибрид EASE и Sentence-BERT добавил 13 позитивов и вытеснил 77. Оставляем EASE.
+- [x] [E28.2](../backend/notebooks/03_ranker.ipynb). Сравнили семантические признаки с E26. На E27 повторить E26 с recent_cosine и без него.
 - [ ] E29. Проверить пользу предобучения на внешних оценках mramazan (148 млн строк).
       Сначала проверить ID, дубли, шкалу, даты и доступность снимка до среза.
 - [ ] E30. Сопоставить AnimeRecBERT и EASE по полному каталогу на одних срезах.
