@@ -142,7 +142,8 @@ def score_val(data: pd.DataFrame, columns: list[str], params: dict | None = None
 
 
 def build_feeds(scored: pd.DataFrame, context: RerankContext, max_per_franchise: int | None = None,
-                popularity_weight: float = 0.0, require_prequel: bool = True) -> dict[int, np.ndarray]:
+                popularity_weight: float = 0.0, require_prequel: bool = True,
+                max_sequels: int | None = None) -> dict[int, np.ndarray]:
     """Ленты всех val-пользователей по одним и тем же правилам.
 
     По умолчанию правила, кроме «сначала приквел», выключены: так сетка сравнивает их явно.
@@ -152,10 +153,17 @@ def build_feeds(scored: pd.DataFrame, context: RerankContext, max_per_franchise:
     :param max_per_franchise: Лимит аниме одной франшизы; None - без лимита.
     :param popularity_weight: Сила штрафа за популярность.
     :param require_prequel: Применять ли правило «сначала приквел».
+    :param max_sequels: Мягкий лимит продолжений на страницу, None сохраняет исходный протокол.
     :returns: {user_id: anime_id ленты по порядку}.
     """
-    rules = FeedRules(franchise_of=context.franchise_of, prequels=context.prequels, max_per_franchise=max_per_franchise,
-                      popularity_weight=popularity_weight, require_prequel=require_prequel)
+    rules = FeedRules(
+        franchise_of=context.franchise_of,
+        prequels=context.prequels,
+        max_per_franchise=max_per_franchise,
+        popularity_weight=popularity_weight,
+        require_prequel=require_prequel,
+        max_sequels=max_sequels,
+    )
     feeds = {}
     for user_id, rows in scored.groupby("user_id"):
         # кандидаты пользователя, их баллы и популярность

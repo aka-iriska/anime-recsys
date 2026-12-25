@@ -300,9 +300,15 @@ class Recommender:
         :returns: FeedRules.
         """
         settings = self.rules.settings
-        return FeedRules(franchise_of=self.rules.franchise_of, prequels=self.rules.prequels,
-                         max_per_franchise=settings.max_per_franchise, popularity_weight=popularity_weight,
-                         theme_of=self.rules.theme_of, max_per_theme=settings.max_per_theme)
+        return FeedRules(
+            franchise_of=self.rules.franchise_of,
+            prequels=self.rules.prequels,
+            max_per_franchise=settings.max_per_franchise,
+            popularity_weight=popularity_weight,
+            theme_of=self.rules.theme_of,
+            max_per_theme=settings.max_per_theme,
+            max_sequels=settings.max_sequels,
+        )
 
     def candidate_popularity(self, anime_ids: np.ndarray) -> np.ndarray:
         """Возвращает популярность в порядке кандидатов, заполняя пропуски нулями."""

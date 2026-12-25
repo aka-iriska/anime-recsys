@@ -83,6 +83,7 @@ class FeedRules:
     :cvar require_prequel: False - не применять правило «сначала приквел» (для сравнения).
     :cvar theme_of: anime_id → его темы Shikimori (artifacts.RerankRules.theme_of); пусто - без тем.
     :cvar max_per_theme: Не больше стольких аниме одной темы на странице; None - без ограничения.
+    :cvar max_sequels: Мягкий лимит продолжений из всех франшиз на странице, None отключает его.
     """
 
     franchise_of: pd.Series
@@ -92,6 +93,7 @@ class FeedRules:
     require_prequel: bool = True
     theme_of: dict[int, frozenset[int]] = field(default_factory=dict)
     max_per_theme: int | None = RERANK.max_per_theme
+    max_sequels: int | None = RERANK.max_sequels
 
 
 def final_scores(candidates: Candidates, popularity_weight: float) -> np.ndarray:
@@ -107,12 +109,49 @@ def final_scores(candidates: Candidates, popularity_weight: float) -> np.ndarray
     return final
 
 
-def pick_with_limits(order: np.ndarray, franchises: np.ndarray, k: int, max_per_franchise: int | None,
-                     themes: list[frozenset[int]] | None = None, max_per_theme: int | None = None) -> list[int]:
-    """Первые k позиций по порядку: не больше max_per_franchise из одной франшизы и max_per_theme одной темы.
+def backfill(skipped: list[int], missing: int, sequels: frozenset[int], remaining: int | None) -> list[int]:
+    """Добирает карточки по баллу, ослабляя лимит продолжений последним.
 
-    Аниме с несколькими темами занимает место в каждой своей теме. Если с лимитами не набралось
-    k позиций, лента добирается отложенными, лучшими первыми.
+    :param skipped: Позиции отложенных кандидатов в порядке убывания балла.
+    :param missing: Число свободных мест на странице.
+    :param sequels: Позиции продолжений среди всех разрешённых кандидатов.
+    :param remaining: Сколько продолжений ещё можно взять в пределах лимита.
+    :returns: Дополнительные позиции в порядке показа.
+    """
+    if remaining is None or not missing:
+        return skipped[:missing]
+
+    # Сначала разрешаем повторы тем и франшиз, сохраняя порядок баллов.
+    selected = []
+    overflow = []
+    for position in skipped:
+        is_sequel = position in sequels
+        if is_sequel and remaining <= 0:
+            overflow.append(position)
+            continue
+
+        if is_sequel:
+            remaining -= 1
+        selected.append(position)
+        if len(selected) == missing:
+            return selected
+
+    # При нехватке альтернатив возвращаем лучшие из оставшихся продолжений.
+    needed = missing - len(selected)
+    return selected + overflow[:needed]
+
+
+def pick_with_limits(
+    order: np.ndarray,
+    franchises: np.ndarray,
+    k: int,
+    max_per_franchise: int | None,
+    themes: list[frozenset[int]] | None = None,
+    max_per_theme: int | None = None,
+    sequels: frozenset[int] = frozenset(),
+    max_sequels: int | None = None,
+) -> list[int]:
+    """Выбирает первые k позиций с учётом лимитов франшиз, тем и продолжений.
 
     :param order: Номера кандидатов по убыванию итогового балла.
     :param franchises: Франшиза каждого кандидата.
@@ -120,51 +159,55 @@ def pick_with_limits(order: np.ndarray, franchises: np.ndarray, k: int, max_per_
     :param max_per_franchise: Лимит франшизы; None - без ограничения.
     :param themes: Темы каждого кандидата; None - без лимита тем.
     :param max_per_theme: Лимит одной темы; None - без ограничения.
+    :param sequels: Позиции прямых продолжений после фильтрации кандидатов.
+    :param max_sequels: Общий лимит продолжений на странице, None отключает его.
     :returns: Номера выбранных кандидатов по порядку показа.
     """
     feed = []
     skipped = []
     shown_per_franchise = {}
     shown_per_theme = {}
+    remaining = max_sequels
+
+    # Идём от лучшего кандидата к худшему до заполнения страницы.
     for i in order:
         if len(feed) == k:
             break
         name = franchises[i]
         own_themes = () if themes is None else themes[i]
 
-        # эта франшиза уже набрала свой лимит
-        franchise_full = max_per_franchise is not None and shown_per_franchise.get(name, 0) >= max_per_franchise
+        # Проверяем все лимиты до изменения счётчиков.
+        franchise_count = shown_per_franchise.get(name, 0)
+        franchise_full = max_per_franchise is not None and franchise_count >= max_per_franchise
+        theme_counts = (shown_per_theme.get(t, 0) for t in own_themes)
+        theme_full = max_per_theme is not None and any(count >= max_per_theme for count in theme_counts)
+        sequel_full = remaining is not None and remaining <= 0 and i in sequels
 
-        # хотя бы одна тема кандидата уже набрала свой лимит
-        theme_full = max_per_theme is not None and any(shown_per_theme.get(t, 0) >= max_per_theme for t in own_themes)
-
-        # упёрлись в какой-то лимит - откладываем и берём следующего кандидата
-        if franchise_full or theme_full:
+        # Откладываем кандидата для возможного добора.
+        if franchise_full or theme_full or sequel_full:
             skipped.append(i)
             continue
 
-        # кандидат в ленте: считаем его франшизу и темы
+        # Только показанный тайтл занимает место в каждой из своих категорий.
         feed.append(i)
-        shown_per_franchise[name] = shown_per_franchise.get(name, 0) + 1
+        if remaining is not None and i in sequels:
+            remaining -= 1
+        shown_per_franchise[name] = franchise_count + 1
         for theme in own_themes:
             shown_per_theme[theme] = shown_per_theme.get(theme, 0) + 1
 
-    # с лимитами не хватило кандидатов - добираем отложенными, лучшими первыми
+    # Добираем только из кандидатов, прошедших обязательный фильтр приквелов.
     missing = k - len(feed)
-    feed.extend(skipped[:missing])
+    extra = backfill(skipped, missing, sequels, remaining)
+    feed.extend(extra)
     return feed
 
 
 def rerank(candidates: Candidates, completed: set[int], rules: FeedRules, k: int = RERANK.feed_length) -> np.ndarray:
     """Итоговая лента пользователя: продуктовые правила поверх порядка ranking.
 
-    Шаги: (1) убираем продолжения без досмотренного приквела; (2) итоговый балл -
-    стандартизованный балл ranking минус popularity_weight × стандартизованная популярность
-    минус понижение за близость к негативам; (3) идём по убыванию итогового балла и пропускаем
-    аниме сверх max_per_franchise из одной франшизы и сверх max_per_theme одной темы Shikimori;
-    (4) если лента так и не набрала k, добираем пропущенными по лимитам
-    (правило о приквелах не ослабляем). По умолчанию -
-    принятая настройка core.settings.RERANK (E08).
+    После фильтра приквелов сортируем по баллу со штрафами и применяем мягкие лимиты.
+    При нехватке карточек сначала разрешаем повторы тем и франшиз, затем лишние продолжения.
 
     :param candidates: Кандидаты пользователя с баллами, популярностью и понижением.
     :param completed: anime_id досмотренного пользователем.
@@ -182,11 +225,19 @@ def rerank(candidates: Candidates, completed: set[int], rules: FeedRules, k: int
     final = final_scores(candidates, rules.popularity_weight)
     order = np.argsort(-final, kind="stable")
 
-    # 3-4. по убыванию балла с лимитами франшизы и темы
-    franchises = rules.franchise_of.reindex(candidates.anime_ids).to_numpy()
+    # Привязываем категории к позициям уже отфильтрованных кандидатов.
+    names = rules.franchise_of.reindex(candidates.anime_ids)
+    franchises = names.to_numpy()
     empty_themes = frozenset()
     anime_ids = candidates.anime_ids.tolist()
     themes = [rules.theme_of.get(anime_id, empty_themes) for anime_id in anime_ids]
-    feed = pick_with_limits(order, franchises, k, rules.max_per_franchise, themes, rules.max_per_theme)
+    sequel_indices = [i for i, anime_id in enumerate(anime_ids) if rules.prequels.get(anime_id)]
+    sequels = frozenset(sequel_indices)
+
+    # Выбираем карточки страницы в порядке итогового балла.
+    feed = pick_with_limits(
+        order, franchises, k, rules.max_per_franchise, themes, rules.max_per_theme,
+        sequels=sequels, max_sequels=rules.max_sequels,
+    )
     positions = np.array(feed, dtype=int)
     return candidates.anime_ids[positions]

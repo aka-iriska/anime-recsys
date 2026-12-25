@@ -4,7 +4,7 @@ import argparse
 
 from core import logs
 from training import pipeline
-from training.s0_data import cohort
+from training.s0_data import cohort, snapshot
 from training.s0_data.sources import mramazan
 from training.s1_protocol.timeline import expansion
 from training.s2_candidates import temporal_eval
@@ -14,6 +14,7 @@ from training.s3_ranker.timeline import recency, semantic, temporal_groups, temp
 MODES = {
     "data": (pipeline.run_data, "s0-s1  Подготовить таблицы и разбиение по пользователям"),
     "collection": (cohort.run, "s0     Проверить сбор новых пользователей"),
+    "snapshot": (snapshot.run, "s0     Собрать проверенный снимок Shikimori v2"),
     "external-audit": (mramazan.run, "s0     Проверить внешние оценки и сопоставить каталоги"),
     "external-dedup": (mramazan.deduplicate, "s0     Удалить повторы и отделить спорные оценки"),
     "freeze": (expansion.run, "s1     Зафиксировать ответы окна B для сравнения"),

@@ -76,6 +76,7 @@ class RerankSettings:
     :cvar max_per_theme: Не больше стольких аниме одной темы Shikimori (исэкай, школа...) на странице
         ленты; аниме с несколькими темами занимает место в каждой; None - без лимита. 2 убирает повторы
         3+ раз почти без потери ndcg@10 (E22).
+    :cvar max_sequels: Мягкий лимит прямых продолжений на страницу по всем франшизам, None отключает его.
     """
 
     feed_length: int = 10
@@ -84,6 +85,7 @@ class RerankSettings:
     stale_sequel_years: float = 2.0
     stale_sequel_weight: float = 1.0
     max_per_theme: int | None = 2
+    max_sequels: int | None = 3
 
 
 @dataclass(frozen=True)

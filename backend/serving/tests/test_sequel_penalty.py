@@ -33,3 +33,10 @@ def test_zero_weight_turns_penalty_off():
     """Вес 0 выключает понижение."""
     recommender = make_recommender(stale_sequel_weight=0.0)
     assert not recommender.sequel_penalty(CANDIDATES, history_ids=[1, 2]).any()
+
+
+def test_feed_rules_use_sequel_limit_from_artifact():
+    """Настройка из артефакта доходит до отбора карточек."""
+    recommender = make_recommender(max_sequels=1)
+    rules = recommender.feed_rules(popularity_weight=0.0)
+    assert rules.max_sequels == 1
