@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sys
 
@@ -11,6 +12,19 @@ import pandas as pd
 PACKAGES = ("core", "training", "serving", "__main__")
 
 
+def _resolve_level(level: int | str | None) -> int:
+    """Выбирает уровень логирования из аргумента или RECSYS_LOG_LEVEL."""
+    if level is None:
+        level = os.environ.get("RECSYS_LOG_LEVEL", "INFO")
+    if isinstance(level, int):
+        return level
+
+    # При опечатке в имени сохраняем вывод итогов.
+    levels = logging.getLevelNamesMapping()
+    name = level.upper()
+    return levels.get(name, logging.INFO)
+
+
 def enable(level: int | str | None = None) -> None:
     """Включает подробные логи проекта (в ноутбуке или скрипте); логи библиотек не трогает.
 
@@ -18,17 +32,11 @@ def enable(level: int | str | None = None) -> None:
         logging.INFO - только итоги. None - из переменной окружения RECSYS_LOG_LEVEL, а без
         неё INFO. Неизвестное имя уровня не роняет программу: берётся INFO.
     """
-    # уровень не задан явно - берём из окружения
-    if level is None:
-        level = os.environ.get("RECSYS_LOG_LEVEL", "INFO")
-
-    # имя уровня → число; опечатка в имени не должна ронять обучение
-    if isinstance(level, str):
-        known = logging.getLevelNamesMapping()
-        level = known.get(level.upper(), logging.INFO)
+    # Все модули проекта используют один уровень.
+    resolved = _resolve_level(level)
     for name in PACKAGES:
         logger = logging.getLogger(name)
-        logger.setLevel(level)
+        logger.setLevel(resolved)
 
         # обработчик один раз: повторный вызов в ноутбуке не удваивает вывод
         if not logger.handlers:
@@ -63,8 +71,11 @@ def table(logger: logging.Logger, title: str, frame: pd.DataFrame | pd.Series, r
 
     # размер: строки x колонки (у Series одна колонка)
     n_columns = frame.shape[1] if frame.ndim == 2 else 1
-    text = frame.head(rows).to_string()
-    logger.debug("%s: %s строк x %s колонок\n%s\n", title, num(len(frame)), num(n_columns), text)
+    row_count = num(frame.shape[0])
+    column_count = num(n_columns)
+    preview = frame.head(rows)
+    text = preview.to_string()
+    logger.debug("%s: %s строк x %s колонок\n%s\n", title, row_count, column_count, text)
 
 
 def counts(logger: logging.Logger, title: str, values: pd.Series) -> None:
@@ -76,8 +87,11 @@ def counts(logger: logging.Logger, title: str, values: pd.Series) -> None:
     """
     if not logger.isEnabledFor(logging.DEBUG):
         return
+
+    # Для каждой категории показываем количество и долю строк.
     n = values.value_counts()
-    share = (n / n.sum()).round(3)
+    total = n.sum()
+    share = (n / total).round(3)
     summary = pd.DataFrame({"строк": n, "доля": share})
 
     # число строк - с разделителем разрядов
@@ -96,15 +110,31 @@ def matrix(logger: logging.Logger, title: str, values) -> None:
     """
     if not logger.isEnabledFor(logging.DEBUG):
         return
-    shape = " x ".join(num(s) for s in values.shape)
-    size = int(np.prod(values.shape))
+
+    # Размер разреженной матрицы считаем по форме, без разворачивания в память.
+    dimensions = [num(length) for length in values.shape]
+    shape = " x ".join(dimensions)
+    size = math.prod(values.shape)
 
     # разреженная матрица хранит число ненулевых сама, у плотной считаем
     if hasattr(values, "nnz"):
         nonzero = values.nnz
         kind = "разреженная"
     else:
-        nonzero = int(np.count_nonzero(values))
+        nonzero = np.count_nonzero(values)
         kind = "плотная"
-    share = nonzero / size if size else 0.0
-    logger.debug("%s: %s (%s, %s), ненулевых %s из %s (%.2f%%)", title, shape, kind, values.dtype, num(nonzero), num(size), 100 * share)
+
+    # Форматируем размеры и долю для сообщения.
+    percent = 100 * (nonzero / size) if size else 0.0
+    nonzero_text = num(nonzero)
+    size_text = num(size)
+    logger.debug(
+        "%s: %s (%s, %s), ненулевых %s из %s (%.2f%%)",
+        title,
+        shape,
+        kind,
+        values.dtype,
+        nonzero_text,
+        size_text,
+        percent,
+    )

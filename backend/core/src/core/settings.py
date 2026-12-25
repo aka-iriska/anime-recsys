@@ -23,7 +23,7 @@ class ProtocolSettings:
         только в train (с interactions_v4 - mal_v1); None - только Shikimori.
     :cvar extra_user_offset: Сдвиг их user_id, чтобы не пересечься с id Shikimori (у Shikimori меньше 2 млн).
     :cvar feed_source: Сайт, для чьих пользователей строится лента (колонка source). Пользователи
-        extra_train_from участвуют только в обучении iALS: примеры CatBoost и популярность считаются
+        extra_train_from формируют априор EASE. Примеры CatBoost и популярность считаются
         по feed_source. У пользователей MAL (снимок 2022-03-27) нет аниме новее снимка, и с ними
         новые аниме выглядели бы непопулярными и плохими кандидатами.
     :cvar min_explicit_for_mean: Минимум явных оценок пользователя для флага p_above_mean.
@@ -63,7 +63,7 @@ class RetrievalSettings:
 
 @dataclass(frozen=True)
 class RerankSettings:
-    """Правила ленты (E08, serving.rerank): наименьший штраф, при котором с одним аниме на
+    """Правила ленты (E08, serving.domain.rerank): наименьший штраф, при котором с одним аниме на
     франшизу выполняется критерий покрытия итогового списка.
 
     :cvar feed_length: Длина ленты.

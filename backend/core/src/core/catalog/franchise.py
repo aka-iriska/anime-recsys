@@ -44,6 +44,23 @@ def _load_anime_relations() -> pd.DataFrame:
     return relations[relations["target_type"] == "Anime"]
 
 
+def _franchise_links(chronology: pd.DataFrame) -> pd.DataFrame:
+    """Строит направленные связи между разными тайтлами одной хронологии.
+
+    :param chronology: Таблица с колонками seed_anime_id и anime_id.
+    :returns: Строки source, anime_id и link для общей франшизы.
+    """
+    # Для каждой хронологии получаем все пары её участников.
+    members = chronology[["seed_anime_id", "anime_id"]]
+    sources = members.rename(columns={"anime_id": "source"})
+    pairs = sources.merge(members, on="seed_anime_id")
+
+    # Сам тайтл не должен увеличивать число совпадений.
+    distinct = pairs["source"] != pairs["anime_id"]
+    links = pairs.loc[distinct, ["source", "anime_id"]]
+    return links.assign(link="franchise")
+
+
 def load_anime_links() -> pd.DataFrame:
     """Связи между аниме: продолжение, любая прямая связь, общая франшиза.
 
@@ -69,10 +86,7 @@ def load_anime_links() -> pd.DataFrame:
 
     # франшиза: все пары аниме из одной хронологии, кроме пары аниме с самим собой
     chronology = pd.read_csv(config.SOURCE / "anime_chronology.csv")
-    pairs = chronology.merge(chronology, on="seed_anime_id", suffixes=("_source", ""))
-    pairs = pairs.rename(columns={"anime_id_source": "source"})[["source", "anime_id"]]
-    pairs = pairs[pairs["source"] != pairs["anime_id"]]
-    franchise = pairs.assign(link="franchise")
+    franchise = _franchise_links(chronology)
 
     # одна пара может встретиться в нескольких хронологиях - оставляем один раз
     links = pd.concat([sequels, related, franchise], ignore_index=True)
@@ -97,7 +111,9 @@ def load_sequels() -> dict[int, set[int]]:
     :returns: Словарь только для аниме, у которых есть хотя бы одно продолжение.
     """
     pairs = _load_sequel_pairs()
-    return pairs.groupby("source")["anime_id"].apply(set).to_dict()
+    grouped = pairs.groupby("source")["anime_id"]
+    sequels = grouped.apply(set)
+    return sequels.to_dict()
 
 
 def load_prequels(catalog: set[int] | None = None) -> dict[int, set[int]]:
@@ -110,7 +126,9 @@ def load_prequels(catalog: set[int] | None = None) -> dict[int, set[int]]:
     """
     # пары «продолжение → приквел»
     pairs = _load_sequel_pairs()
-    prequels = pairs.groupby("anime_id")["source"].apply(set).to_dict()
+    grouped = pairs.groupby("anime_id")["source"]
+    sources = grouped.apply(set)
+    prequels = sources.to_dict()
     if catalog is None:
         return prequels
 
@@ -130,7 +148,24 @@ def load_franchise_names() -> pd.Series:
     own = "anime_" + anime["anime_id"].astype(str)
     names = anime["franchise"].fillna(own)
     anime_ids = anime["anime_id"].to_numpy()
-    return pd.Series(names.to_numpy(), index=anime_ids, name="franchise")
+    values = names.to_numpy()
+    return pd.Series(values, index=anime_ids, name="franchise")
+
+
+def _link_counts(linked: pd.DataFrame) -> pd.DataFrame:
+    """Подсчитывает связи с историей по каждому виду для пар пользователь-аниме."""
+    # Одна строка соответствует связи кандидата с тайтлом истории.
+    grouped = linked.groupby(["user_id", "anime_id", "link"])
+    counts = grouped.size()
+    logs.table(logger, "шаг 3а: число связей по пользователю, кандидату и виду", counts)
+
+    # Отсутствующий вид связи тоже должен иметь колонку для модели.
+    wide = counts.unstack("link", fill_value=0)
+    kinds = list(LINK_FEATURES)
+    aligned = wide.reindex(columns=kinds, fill_value=0)
+    features = aligned.rename(columns=LINK_FEATURES)
+    logs.table(logger, "шаг 3б: число связей каждого вида в отдельных колонках", features)
+    return features
 
 
 def franchise_features(pairs: pd.DataFrame, history: pd.DataFrame, links: pd.DataFrame) -> pd.DataFrame:
@@ -157,21 +192,16 @@ def franchise_features(pairs: pd.DataFrame, history: pd.DataFrame, links: pd.Dat
     linked = linked.merge(asked, on=["user_id", "anime_id"])
     logs.table(logger, "шаг 2: только связи, ведущие к кандидатам", linked)
 
-    # сколько аниме истории связано с кандидатом каждым видом связи; вид связи - в колонки
-    counts = linked.groupby(["user_id", "anime_id", "link"]).size()
-    logs.table(logger, "шаг 3а: число связей по (пользователь, кандидат, вид) - длинный вид", counts)
-    counts = counts.unstack("link", fill_value=0)
-    counts = counts.reindex(columns=list(LINK_FEATURES), fill_value=0)
-    counts = counts.rename(columns=LINK_FEATURES)
-    logs.table(logger, "шаг 3б: вид связи развёрнут в колонки (только пары со связями)", counts)
-
-    # признаки для каждой пары в исходном порядке; нет связей - 0
-    out = pairs[["user_id", "anime_id"]].merge(counts, left_on=["user_id", "anime_id"], right_index=True, how="left")
-    out[FEATURES] = out[FEATURES].fillna(0).astype(int)
+    # Возвращаем нули для кандидатов без связей, сохраняя порядок строк.
+    counts = _link_counts(linked)
+    keys = ["user_id", "anime_id"]
+    out = pairs[keys].merge(counts, left_on=keys, right_index=True, how="left")
+    values = out[FEATURES].fillna(0)
+    out[FEATURES] = values.astype(int)
     logs.table(logger, "итог: признаки франшизы для каждой пары (нет связей - 0)", out)
     return out
 
 
 # вид связи → название признака
 LINK_FEATURES: dict[str, str] = {"sequel": "prequel_completed", "related": "n_related", "franchise": "n_franchise"}
-FEATURES: list[str] = list(LINK_FEATURES.values())
+FEATURES: list[str] = [*LINK_FEATURES.values()]

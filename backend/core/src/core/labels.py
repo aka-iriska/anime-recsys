@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
 
 import pandas as pd
 
@@ -82,6 +82,11 @@ def is_positive(entry: ListEntry) -> bool:
     return entry.status in FINISHED and not is_low_score(entry.score)
 
 
+def _low_score_mask(score: pd.Series) -> pd.Series:
+    """Отмечает низкие явные оценки, исключая нулевые значения."""
+    return (score > 0) & (score <= FEEDBACK.low_score)
+
+
 def liked_mask(status: pd.Series, score: pd.Series) -> pd.Series:
     """Позитив для каждой строки таблицы - то же правило, что is_positive, для обучения.
 
@@ -90,7 +95,7 @@ def liked_mask(status: pd.Series, score: pd.Series) -> pd.Series:
     :returns: Булева маска той же длины.
     """
     finished = status.isin(FINISHED)
-    low = (score > 0) & (score <= FEEDBACK.low_score)
+    low = _low_score_mask(score)
     return finished & ~low
 
 
@@ -102,7 +107,7 @@ def disliked_mask(status: pd.Series, score: pd.Series) -> pd.Series:
     :returns: Булева маска той же длины.
     """
     dropped = status.eq(DROPPED)
-    low = (score > 0) & (score <= FEEDBACK.low_score)
+    low = _low_score_mask(score)
     return dropped | low
 
 
@@ -120,17 +125,18 @@ def below_mean_mask(user_id: pd.Series, score: pd.Series, margin: float = 0.0) -
     """
     # средняя и число явных оценок пользователя
     explicit = score.where(score > 0)
-    user_mean = explicit.groupby(user_id).transform("mean")
-    user_n = explicit.groupby(user_id).transform("count")
+    by_user = explicit.groupby(user_id)
+    user_mean = by_user.transform("mean")
+    user_n = by_user.transform("count")
     known_scale = user_n >= FEEDBACK.min_explicit_for_mean
 
     # шкала известна - сравниваем со средней, иначе - с абсолютным порогом
     relative = explicit < user_mean - margin
-    absolute = (score > 0) & (score <= FEEDBACK.low_score)
+    absolute = _low_score_mask(score)
     return (known_scale & relative) | (~known_scale & absolute)
 
 
-def below_mean_entries(entries: list[ListEntry]) -> list[int]:
+def below_mean_entries(entries: Collection[ListEntry]) -> list[int]:
     """Аниме списка с оценкой ниже средней оценки пользователя - то же правило, что below_mean_mask.
 
     :param entries: Записи списка одного пользователя (без повторов).
@@ -138,27 +144,35 @@ def below_mean_entries(entries: list[ListEntry]) -> list[int]:
     """
     if not entries:
         return []
-    scores = pd.Series([e.score for e in entries])
+    values = [entry.score for entry in entries]
+    scores = pd.Series(values)
     user = pd.Series(0, index=scores.index)
     below = below_mean_mask(user, scores)
     return [e.anime_id for e, is_below in zip(entries, below) if is_below]
 
 
+def _latest_entries(entries: Iterable[ListEntry]) -> dict[int, ListEntry]:
+    """Оставляет последнюю запись каждого аниме в порядке последних упоминаний."""
+    latest = {}
+    for entry in entries:
+        # Повторный ключ должен переместиться в конец словаря.
+        latest.pop(entry.anime_id, None)
+        latest[entry.anime_id] = entry
+    return latest
+
+
 def split_entries(entries: Iterable[ListEntry]) -> UserSignals:
     """Раскладывает список на позитивы, негативы, просмотренное и избранное.
 
-    Смотрю, в планах и отложено - не позитив и не негатив: такие аниме только не показываем.
+    Статусы «смотрю», «в планах» и «отложено» нейтральны при отсутствии низкой оценки.
     Если аниме встречается дважды, действует последняя запись.
 
     :param entries: Записи списка.
     :returns: UserSignals.
     """
-    # последняя запись по каждому аниме
-    latest = {}
-    for entry in entries:
-        latest.pop(entry.anime_id, None)
-        latest[entry.anime_id] = entry
-    unique = list(latest.values())
+    # Учитываем изменения статуса, оценки и избранного до расчёта средней.
+    latest = _latest_entries(entries)
+    unique = latest.values()
 
     # раскладываем по политике меток
     positives = [e.anime_id for e in unique if is_positive(e)]
@@ -166,4 +180,10 @@ def split_entries(entries: Iterable[ListEntry]) -> UserSignals:
     favourites = [e.anime_id for e in unique if e.favourite]
     seen = set(latest)
     below_mean = below_mean_entries(unique)
-    return UserSignals(positives=positives, negatives=negatives, seen=seen, favourites=favourites, below_mean=below_mean)
+    return UserSignals(
+        positives=positives,
+        negatives=negatives,
+        seen=seen,
+        favourites=favourites,
+        below_mean=below_mean,
+    )
