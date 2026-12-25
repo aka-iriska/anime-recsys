@@ -15,6 +15,7 @@ from serving.api.schemas import (
     ImportResponse,
 )
 from serving.domain.directory import AnimeCard
+from serving.domain.recommender import FeedItem
 from serving.infrastructure import shikimori
 from serving.infrastructure.factory import load_recommender
 from serving.infrastructure.settings import ServerSettings
@@ -29,9 +30,19 @@ def anime_out(card: AnimeCard) -> AnimeOut:
     :returns: AnimeOut со ссылкой на страницу Shikimori.
     """
     url = f"https://shikimori.io/animes/{card.anime_id}"
-    return AnimeOut(anime_id=card.anime_id, title=card.title, name=card.name, russian=card.russian,
-                    kind=card.kind, year=card.year, episodes=card.episodes, genres=card.genres,
-                    poster_url=card.poster_url, poster_main_url=card.poster_main_url, url=url)
+    return AnimeOut(
+        anime_id=card.anime_id,
+        title=card.title,
+        name=card.name,
+        russian=card.russian,
+        kind=card.kind,
+        year=card.year,
+        episodes=card.episodes,
+        genres=card.genres,
+        poster_url=card.poster_url,
+        poster_main_url=card.poster_main_url,
+        url=url,
+    )
 
 
 @asynccontextmanager
@@ -75,15 +86,34 @@ def request_signals(request: FeedRequest) -> labels.UserSignals:
     :param request: Запрос ленты.
     :returns: UserSignals: позитивы, негативы, всё, что не показывать, избранное.
     """
+    # Восстанавливаем сигналы для записей со статусами.
     entries = [labels.ListEntry(e.anime_id, e.status, e.score, e.favourite) for e in request.entries]
     signals = labels.split_entries(entries)
 
-    # поля без статусов: history - позитивы, exclude - только не показывать
-    positives = signals.positives + [a for a in request.history if a not in signals.seen]
-    seen = signals.seen | set(request.history) | set(request.exclude)
-    favourites = signals.favourites + list(request.favourites)
-    return labels.UserSignals(positives=positives, negatives=signals.negatives, seen=seen, favourites=favourites,
-                              below_mean=signals.below_mean)
+    # Дополняем историю тайтлами без статусов, сохраняя приоритет записей списка.
+    extra_history = [anime_id for anime_id in request.history if anime_id not in signals.seen]
+    positives = signals.positives + extra_history
+    seen = signals.seen.union(request.history, request.exclude)
+    favourites = signals.favourites + request.favourites
+
+    return labels.UserSignals(
+        positives=positives,
+        negatives=signals.negatives,
+        seen=seen,
+        favourites=favourites,
+        below_mean=signals.below_mean,
+    )
+
+
+def feed_item_out(item: FeedItem) -> FeedItemOut:
+    """Объединяет карточку, балл и причину рекомендации в ответе API."""
+    card = anime_out(item.card)
+    return FeedItemOut(
+        anime=card,
+        score=item.score,
+        reason=item.reason,
+        reason_anime_id=item.reason_anime_id,
+    )
 
 
 @app.post("/feed")
@@ -95,15 +125,21 @@ def feed(request: FeedRequest) -> FeedResponse:
     :param request: Список пользователя, исключения, избранное, длина страницы и уже показанное.
     :returns: FeedResponse.
     """
+    # Передаём рекомендателю сигналы пользователя и уже показанные тайтлы.
     signals = request_signals(request)
-    result = app.state.recommender.feed(signals.positives, exclude=signals.seen, favourites=signals.favourites,
-                                        k=request.k, negatives=signals.negatives, below_mean=signals.below_mean,
-                                        shown=request.shown)
-    items = []
-    for item in result.items:
-        out = FeedItemOut(anime=anime_out(item.card), score=item.score, reason=item.reason,
-                          reason_anime_id=item.reason_anime_id)
-        items.append(out)
+    recommender = app.state.recommender
+    result = recommender.feed(
+        signals.positives,
+        exclude=signals.seen,
+        favourites=signals.favourites,
+        k=request.k,
+        negatives=signals.negatives,
+        below_mean=signals.below_mean,
+        shown=request.shown,
+    )
+
+    # Дополняем каждую карточку баллом и причиной рекомендации.
+    items = [feed_item_out(item) for item in result.items]
     return FeedResponse(items=items, strategy=result.strategy, history_used=result.history_used)
 
 
@@ -141,26 +177,52 @@ def imported_entry(rate: shikimori.ImportedRate, favourites: set[int]) -> Import
     :param favourites: anime_id избранного пользователя.
     :returns: ImportedEntryOut.
     """
-    card = app.state.recommender.directory.card(rate.anime_id)
+    # Карточка справочника и наличие тайтла в модели проверяются отдельно.
+    recommender = app.state.recommender
+    card = recommender.directory.card(rate.anime_id)
     title = card.title if card is not None else rate.title
-    return ImportedEntryOut(anime_id=rate.anime_id, title=title, status=rate.status, score=rate.score,
-                            favourite=rate.anime_id in favourites, in_catalog=rate.anime_id in app.state.recommender.column_of)
+    in_catalog = rate.anime_id in recommender.column_of
+    favourite = rate.anime_id in favourites
+
+    return ImportedEntryOut(
+        anime_id=rate.anime_id,
+        title=title,
+        status=rate.status,
+        score=rate.score,
+        favourite=favourite,
+        in_catalog=in_catalog,
+    )
 
 
-@app.get("/shikimori/{nickname}/list")
-def import_list(nickname: str) -> ImportResponse:
-    """Публичный список аниме и избранное пользователя Shikimori - чтобы не набирать историю вручную.
+def load_public_list(nickname: str) -> tuple[list[shikimori.ImportedRate], set[int]]:
+    """Загружает список и избранное, преобразуя ошибки Shikimori в HTTP-ответы.
 
-    :param nickname: Ник на Shikimori.
-    :returns: ImportResponse; 404 - пользователя нет или список закрыт, 502 - Shikimori недоступен.
+    :param nickname: Ник пользователя на Shikimori.
+    :returns: Записи списка и идентификаторы избранных тайтлов.
     """
     try:
         rates = shikimori.user_rates(nickname, settings)
         favourites = shikimori.favourite_anime(nickname, settings)
     except shikimori.UserNotFound as error:
-        raise HTTPException(status_code=404, detail=f"На Shikimori нет открытого списка у «{nickname}»") from error
+        detail = f"На Shikimori нет открытого списка у «{nickname}»"
+        raise HTTPException(status_code=404, detail=detail) from error
     except shikimori.ShikimoriUnavailable as error:
-        raise HTTPException(status_code=502, detail=f"Shikimori не ответил: {error}") from error
+        detail = f"Shikimori не ответил: {error}"
+        raise HTTPException(status_code=502, detail=detail) from error
 
+    return rates, favourites
+
+
+@app.get("/shikimori/{nickname}/list")
+def import_list(nickname: str) -> ImportResponse:
+    """Возвращает публичный список пользователя с отметками избранного.
+
+    :param nickname: Ник пользователя на Shikimori.
+    :returns: Записи списка в порядке ответа Shikimori.
+    """
+    # Загружаем оба списка до обработки отдельных тайтлов.
+    rates, favourites = load_public_list(nickname)
+
+    # Добавляем к каждой записи сведения из каталога и отметку избранного.
     entries = [imported_entry(rate, favourites) for rate in rates]
     return ImportResponse(nickname=nickname, entries=entries)

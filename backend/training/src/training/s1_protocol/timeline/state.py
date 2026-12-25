@@ -57,12 +57,22 @@ EXACT_EVENTS = {
     "Просмотрен фильм": EventChange(episodes=1),
 }
 
-# события с числом в тексте, разобранным регулярным выражением -> изменение по совпадению
-REGEX_EVENTS = (
-    (COMPLETED_WITH_SCORE_RE, lambda m: EventChange(status="completed", score=int(m.group(1)))),
-    (SCORE_SET_RE, lambda m: EventChange(score=int(m.group(1)))),
-    (SCORE_CHANGED_RE, lambda m: EventChange(score=int(m.group(1)))),
+SCORE_EVENTS = (
+    (COMPLETED_WITH_SCORE_RE, "completed"),
+    (SCORE_SET_RE, None),
+    (SCORE_CHANGED_RE, None),
 )
+
+
+def parse_score(description: str) -> EventChange | None:
+    """Извлекает новую оценку и статус при одновременном завершении просмотра."""
+    for pattern, status in SCORE_EVENTS:
+        match = pattern.match(description)
+        if match:
+            value = match.group(1)
+            score = int(value)
+            return EventChange(status=status, score=score)
+    return None
 
 
 def parse_episode_numbers(description: str) -> int | None:
@@ -73,6 +83,20 @@ def parse_episode_numbers(description: str) -> int | None:
     """
     numbers = [int(value) for value in EPISODE_NUMBER_RE.findall(description)]
     return max(numbers) if numbers else None
+
+
+def parse_progress(description: str, total_episodes: int | None) -> EventChange | None:
+    """Распознаёт просмотр всего тайтла, серии, списка или диапазона серий."""
+    if description == "Просмотрены все эпизоды":
+        return EventChange(episodes=total_episodes)
+    if not description.startswith("Просмотрен") or "эпизод" not in description:
+        return None
+
+    # Для диапазона или списка берём последнюю просмотренную серию.
+    episodes = parse_episode_numbers(description)
+    if episodes is None:
+        return None
+    return EventChange(episodes=episodes)
 
 
 def parse_event(description: str, total_episodes: int | None) -> EventChange | None:
@@ -86,23 +110,16 @@ def parse_event(description: str, total_episodes: int | None) -> EventChange | N
         если неизвестно (тогда событие распознано, но не меняет episodes).
     :returns: EventChange, либо None, если текст не распознан ни одним известным шаблоном.
     """
+    # Сначала обрабатываем события с фиксированным текстом.
     if description in EXACT_EVENTS:
         return EXACT_EVENTS[description]
-    if description == "Просмотрены все эпизоды":
-        return EventChange(episodes=total_episodes)
 
-    for pattern, build in REGEX_EVENTS:
-        match = pattern.match(description)
-        if match:
-            return build(match)
+    # Событие оценки может одновременно менять статус.
+    rating = parse_score(description)
+    if rating is not None:
+        return rating
 
-    # варианты "Просмотрен(о/ы) ... эпизод(/а/ов)": одна серия, список, диапазон или счётчик
-    if description.startswith("Просмотрен") and "эпизод" in description:
-        episodes = parse_episode_numbers(description)
-        if episodes is not None:
-            return EventChange(episodes=episodes)
-
-    return None
+    return parse_progress(description, total_episodes)
 
 
 def replay(changes: list[EventChange]) -> ListState:

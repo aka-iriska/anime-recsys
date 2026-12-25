@@ -26,7 +26,9 @@ def fit_ease_retrieval(table: pd.DataFrame, rows: pd.DataFrame, item_ids: np.nda
     prior = mal_prior.fit_mal_prior(table, item_ids)
     weights = mal_prior.fit(rows, item_ids, prior)
     params = EaseParams(negative_weight=EASE.negative_weight)
-    logger.info("EASE: пользователей сайта ленты %s", logs.num(rows["user_id"].nunique()))
+    user_count = rows["user_id"].nunique()
+    users = logs.num(user_count)
+    logger.info("EASE: пользователей сайта ленты %s", users)
     return EaseRetrieval(weights, params)
 
 

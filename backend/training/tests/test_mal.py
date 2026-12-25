@@ -26,11 +26,19 @@ def make_archive(path):
     })
     part_a = pd.DataFrame([rate("u1", 1, 9), rate("u2", 1), rate("u3", 1)])
     part_b = pd.DataFrame([rate("u1", 2, 5, "dropped")])
+    anime = pd.DataFrame([ANIME_ROW])
+    tables = {
+        "data/user.csv": users,
+        "data/anime.csv": anime,
+        "data/user_anime000000000000.csv": part_a,
+        "data/user_anime000000000001.csv": part_b,
+    }
+
+    # В исходном архиве значения разделены табуляцией.
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("data/user.csv", users.to_csv(index=False, sep="	"))
-        archive.writestr("data/anime.csv", pd.DataFrame([ANIME_ROW]).to_csv(index=False, sep="	"))
-        archive.writestr("data/user_anime000000000000.csv", part_a.to_csv(index=False, sep="	"))
-        archive.writestr("data/user_anime000000000001.csv", part_b.to_csv(index=False, sep="	"))
+        for name, table in tables.items():
+            content = table.to_csv(index=False, sep="\t")
+            archive.writestr(name, content)
 
 
 def test_build_collects_sampled_users_across_parts(tmp_path, monkeypatch):
@@ -47,7 +55,9 @@ def test_build_collects_sampled_users_across_parts(tmp_path, monkeypatch):
     assert "user_url" not in users.columns
     assert sorted(users["user_id"]) == [0, 1]
     assert len(rates) == 3
-    assert not rates["user_id"].astype(str).str.startswith("u").any()
+    user_ids = rates["user_id"].astype(str)
+    original_ids = user_ids.str.startswith("u")
+    assert not original_ids.any()
 
     # у u1 (новый номер 0) обе записи из разных частей
     first = rates[rates["user_id"] == 0]

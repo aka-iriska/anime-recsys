@@ -28,10 +28,10 @@ def positive_values(labels, mode, alpha):
 
 def weighted_matrix(positives, items, mode):
     """Строит разреженную матрицу по координатам пар независимо от порядка строк."""
-    _, rows = np.unique(positives.user_id, return_inverse=True)
+    users, rows = np.unique(positives.user_id, return_inverse=True)
     columns = np.searchsorted(items, positives.anime_id)
     values = positive_values(positives.r, mode, EASE.alpha)
-    shape = (positives.user_id.nunique(), len(items))
+    shape = (len(users), len(items))
     return csr_matrix((values, (rows, columns)), shape=shape)
 
 
@@ -53,13 +53,15 @@ def unseen_top(scores, known, limit=100):
     masked = scores.copy()
     masked[known] = -np.inf
     order = np.argsort(-masked, kind="stable")
-    return order[np.isfinite(masked[order])][:limit]
+    available = np.isfinite(masked[order])
+    return order[available][:limit]
 
 
 def evaluate(history, targets, items, popularity, weights=None, mode="binary", penalty=0.0):
     """Считает среднюю по пользователям полноту и покрытие сотни кандидатов."""
     rng = np.random.default_rng(config.SEED)
     profiles = history.groupby("user_id").indices
+    catalog_size = len(items)
     recalls = []
     covered = set()
     for user, answers in targets.groupby("user_id"):
@@ -72,15 +74,21 @@ def evaluate(history, targets, items, popularity, weights=None, mode="binary", p
         elif popularity is not None:
             scores = popularity.copy()
         else:
-            scores = rng.random(len(items))
+            scores = rng.random(catalog_size)
 
         # При равенстве баллов первым идёт меньший anime_id.
-        top = items[unseen_top(scores, known)]
+        positions = unseen_top(scores, known)
+        top = items[positions]
         covered.update(top)
-        recalls.append(float(answers.anime_id.isin(top).mean()))
+        hits = answers.anime_id.isin(top)
+        recall = hits.mean()
+        recalls.append(float(recall))
 
-    return {"recall@100": float(np.mean(recalls)), "coverage@100": len(covered) / len(items),
-            "users_hit": int(np.count_nonzero(recalls))}
+    # Учитываем в среднем и пользователей без попаданий.
+    mean_recall = np.mean(recalls)
+    coverage = len(covered) / catalog_size
+    users_hit = np.count_nonzero(recalls)
+    return {"recall@100": float(mean_recall), "coverage@100": coverage, "users_hit": int(users_hit)}
 
 
 def validation_groups(table):
@@ -99,7 +107,8 @@ def validation_groups(table):
 
 def fit_prior(items):
     """Строит априор только из старого снимка MAL на каталоге окна B."""
-    extra = prepare.load_extra_train(set(items))
+    catalog = set(items)
+    extra = prepare.load_extra_train(catalog)
     if extra is None or PROTOCOL.extra_train_from != "mal_v1":
         raise ValueError("Для временного сравнения нужен mal_v1")
     extra["source"] = PROTOCOL.extra_train_from
@@ -110,7 +119,8 @@ def run() -> None:
     """Переобучает бинарный EASE на начало B и сохраняет исследовательские артефакты."""
     table, start, end = temporal.validation_window()
     history, positives, targets, cold = validation_groups(table)
-    items = np.sort(history.anime_id.unique())
+    catalog = history.anime_id.unique()
+    items = np.sort(catalog)
     matrix, users = build_matrix(positives, items)
     output = config.PROCESSED / "ease_v1_window_b"
     output.mkdir(exist_ok=True)
@@ -118,10 +128,18 @@ def run() -> None:
     np.save(output / "anime_ids.npy", items)
 
     # Сравниваем с простыми моделями на тех же ответах.
-    summary = dict(start=str(start), end=str(end), matrix=[len(users), len(items)],
-                   positives=len(positives), evaluated=targets.user_id.nunique(),
-                   cold=cold, targets=len(targets))
-    popularity = np.asarray(matrix.sum(axis=0)).ravel().astype(float)
+    summary = {
+        "start": str(start),
+        "end": str(end),
+        "matrix": [len(users), len(items)],
+        "positives": len(positives),
+        "evaluated": targets.user_id.nunique(),
+        "cold": cold,
+        "targets": len(targets),
+    }
+    totals = matrix.sum(axis=0)
+    counts = np.asarray(totals)
+    popularity = counts.ravel().astype(float)
     summary["random"] = evaluate(history, targets, items, None)
     summary["popularity"] = evaluate(history, targets, items, popularity)
     print(summary, flush=True)
@@ -151,14 +169,17 @@ def compare_weights() -> None:
         raise FileNotFoundError("Сначала выполни uv run python -m training.main candidates")
     table = pd.read_csv(folder / "window.csv", dtype={"r": "Int8"})
     history, positives, targets, _ = validation_groups(table)
-    items = np.sort(history.anime_id.unique())
+    catalog = history.anime_id.unique()
+    items = np.sort(catalog)
     results = []
 
     for mode in ("binary", "sqrt", "linear"):
         # Компенсируем изменение общего масштаба XᵀX, сохраняя относительные веса.
         matrix = weighted_matrix(positives, items, mode)
         gram = ease.gram_matrix(matrix)
-        scale = float(np.mean(np.square(matrix.data), dtype=np.float64))
+        squared = np.square(matrix.data)
+        mean_square = np.mean(squared, dtype=np.float64)
+        scale = float(mean_square)
         regularization = EASE.regularization * scale
         weights = ease.fit_ease(gram, regularization)
 
@@ -170,4 +191,5 @@ def compare_weights() -> None:
             results.append(row)
         del weights, gram
 
-    pd.DataFrame(results).to_csv(folder / "e24.csv", index=False)
+    table = pd.DataFrame(results)
+    table.to_csv(folder / "e24.csv", index=False)

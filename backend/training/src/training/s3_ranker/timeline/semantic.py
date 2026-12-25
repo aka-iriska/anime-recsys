@@ -37,7 +37,11 @@ def aligned_vectors(items: np.ndarray) -> pd.DataFrame:
     # Досчитываем только отсутствующие или изменившиеся описания.
     if missing.any():
         vectors[missing] = embeddings.encode(texts[missing])
-    print(f"Тайтлов: {len(items)}, новых текстов: {missing.sum()}, без описаний: {texts.eq('').sum()}")
+    item_count = len(items)
+    missing_count = missing.sum()
+    empty = texts.eq("")
+    empty_count = empty.sum()
+    print(f"Тайтлов: {item_count}, новых текстов: {missing_count}, без описаний: {empty_count}")
     return pd.DataFrame(vectors, index=items)
 
 
@@ -152,4 +156,6 @@ def run() -> None:
         valid["order"] = temporal_ranker.predict_order(train, valid, columns, RANKING.loss)
         scores = recency.measure(valid, targets, outside)
         scores.to_csv(folder / f"{name}.csv")
-        print(name, scores.mean().to_dict(), flush=True)
+        means = scores.mean()
+        summary = means.to_dict()
+        print(name, summary, flush=True)

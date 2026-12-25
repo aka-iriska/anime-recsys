@@ -28,10 +28,12 @@ def catalog_mapping(external: pd.DataFrame, local: pd.DataFrame) -> pd.DataFrame
     """
     # Внешний animeID не совпадает с номером страницы MyAnimeList.
     require(external.animeID.is_unique, "Повтор animeID")
-    require(external.animeID.gt(0).all(), "Некорректный animeID")
+    positive_ids = external.animeID.gt(0)
+    require(positive_ids.all(), "Некорректный animeID")
     pattern = r"^https://myanimelist\.net/anime/([1-9]\d*)(?:/.*)?$"
     ids = external.mal_url.str.extract(pattern, expand=False)
-    require(ids.notna().all(), "Не удалось извлечь MAL ID")
+    missing_ids = ids.isna()
+    require(not missing_ids.any(), "Не удалось извлечь MAL ID")
 
     # Не допускаем неоднозначных связей или размножения строк при объединении.
     links = external[["animeID"]].copy()
@@ -43,6 +45,25 @@ def catalog_mapping(external: pd.DataFrame, local: pd.DataFrame) -> pd.DataFrame
     result = links.merge(known, on="mal_id", how="left", validate="one_to_one")
     result["anime_id"] = result.anime_id.astype("Int64")
     return result
+
+
+def partition_ratings(chunk: pd.DataFrame, root: Path) -> None:
+    """Дописывает оценки в части по остатку от деления ID пользователя.
+
+    :param chunk: Блок строк из ratings.csv с целочисленными полями.
+    :param root: Временный каталог частей.
+    """
+    # Одинаковые ID должны попадать в одну часть независимо от порядка строк.
+    positive_ids = chunk.userID.gt(0)
+    require(positive_ids.all(), "Некорректный userID")
+    buckets = chunk.userID % PARTITIONS
+
+    # Пишем целочисленные строки подряд без повторной сериализации в CSV.
+    for index, rows in chunk.groupby(buckets, sort=False):
+        target = root / str(index)
+        matrix = np.ascontiguousarray(rows)
+        with target.open("ab") as stream:
+            matrix.tofile(stream)
 
 
 def user_blocks(path: Path, size: int = CHUNK_SIZE) -> Iterator[pd.DataFrame]:
@@ -62,16 +83,11 @@ def user_blocks(path: Path, size: int = CHUNK_SIZE) -> Iterator[pd.DataFrame]:
         root = Path(directory)
         with pd.read_csv(path, chunksize=size, dtype="int64") as reader:
             for chunk in reader:
-                require(chunk.userID.gt(0).all(), "Некорректный userID")
-                buckets = chunk.userID % PARTITIONS
-                for index, rows in chunk.groupby(buckets, sort=False):
-                    target = root / str(index)
-                    with target.open("ab") as stream:
-                        matrix = np.ascontiguousarray(rows)
-                        matrix.tofile(stream)
+                partition_ratings(chunk, root)
 
         # Читаем по одной части, сохраняя исходный порядок столбцов.
-        for target in sorted(root.iterdir()):
+        parts = root.iterdir()
+        for target in sorted(parts):
             values = np.fromfile(target, dtype="int64")
             matrix = values.reshape(-1, len(columns))
             yield pd.DataFrame(matrix, columns=columns)
@@ -92,28 +108,34 @@ def audit_ratings(blocks: Iterator[pd.DataFrame], mapping: pd.DataFrame) -> dict
 
     for block in blocks:
         # Каждый пользователь встречается только в одном блоке.
-        require(block.rating.between(0, 10).all(), "Оценка вне диапазона 0-10")
+        valid_scores = block.rating.between(0, 10)
+        require(valid_scores.all(), "Оценка вне диапазона 0-10")
         flags = block.animeID.map(matched)
-        require(flags.notna().all(), "Неизвестный animeID в ratings.csv")
+        missing_ids = flags.isna()
+        require(not missing_ids.any(), "Неизвестный animeID в ratings.csv")
         repeated = block.duplicated(["userID", "animeID"])
         duplicates += int(repeated.sum())
 
         # Сохраняем полную шкалу, в том числе нулевые значения.
         users += block.userID.nunique()
-        observed.update(block.animeID.unique())
+        titles = block.animeID.unique()
+        observed.update(titles)
         histogram += np.bincount(block.rating, minlength=11)
         mapped_rows += int(flags.sum())
         mapped_users += block.loc[flags, "userID"].nunique()
 
     require(users > 0, "Выгрузка оценок пуста")
+    rows = histogram.sum()
+    counts = histogram.tolist()
+    rating_counts = {score: count for score, count in enumerate(counts)}
     return {
-        "rows": int(histogram.sum()),
+        "rows": int(rows),
         "users": int(users),
         "rated_titles": len(observed),
         "duplicate_rows": duplicates,
         "matched_rows": mapped_rows,
         "matched_users": int(mapped_users),
-        "rating_counts": dict(enumerate(histogram.tolist())),
+        "rating_counts": rating_counts,
     }
 
 
@@ -133,12 +155,13 @@ def run() -> None:
     counts = audit_ratings(blocks, mapping)
 
     # Отсутствие дат не позволяет установить доступность отдельных оценок на срезе.
+    matched_titles = mapping.anime_id.count()
     report = {
         "revision": REVISION,
         "sha256": CHECKSUMS,
         "external_titles": len(mapping),
         "shikimori_titles": len(local),
-        "matched_titles": int(mapping.anime_id.notna().sum()),
+        "matched_titles": int(matched_titles),
         "interaction_timestamps": False,
         "temporal_eligibility": "unverified",
         **counts,
@@ -193,7 +216,8 @@ def deduplicate() -> None:
     manifest = output / "summary.json"
     manifest.unlink(missing_ok=True)
     rows = kept = missing = conflicts = 0
-    for index, block in enumerate(user_blocks(source)):
+    blocks = user_blocks(source)
+    for index, block in enumerate(blocks):
         # Спорные оценки оставляем для отдельного анализа.
         clean, disputed = split_pairs(block)
         save_part(output / f"pairs_{index:02}.npz", clean)
@@ -202,7 +226,8 @@ def deduplicate() -> None:
         # Считаем спорные пары один раз независимо от числа оценок.
         rows += len(block)
         kept += len(clean)
-        missing += int(clean.rating.eq(0).sum())
+        unrated = clean.rating.eq(0)
+        missing += int(unrated.sum())
         unique = disputed.drop_duplicates(["userID", "animeID"])
         conflicts += len(unique)
 

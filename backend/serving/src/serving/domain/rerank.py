@@ -21,10 +21,11 @@ def allowed_by_prequel(anime_ids: np.ndarray, completed: set[int], prequels: dic
     """
     allowed = []
     for anime_id in anime_ids.tolist():
-        own_prequels = prequels.get(anime_id, set())
+        own_prequels = prequels.get(anime_id)
 
         # приквелов нет или хотя бы один из них досмотрен
-        allowed.append(not own_prequels or bool(own_prequels & completed))
+        can_show = not own_prequels or not own_prequels.isdisjoint(completed)
+        allowed.append(can_show)
     return np.array(allowed, dtype=bool)
 
 
@@ -183,6 +184,9 @@ def rerank(candidates: Candidates, completed: set[int], rules: FeedRules, k: int
 
     # 3-4. по убыванию балла с лимитами франшизы и темы
     franchises = rules.franchise_of.reindex(candidates.anime_ids).to_numpy()
-    themes = [rules.theme_of.get(int(anime_id), frozenset()) for anime_id in candidates.anime_ids]
+    empty_themes = frozenset()
+    anime_ids = candidates.anime_ids.tolist()
+    themes = [rules.theme_of.get(anime_id, empty_themes) for anime_id in anime_ids]
     feed = pick_with_limits(order, franchises, k, rules.max_per_franchise, themes, rules.max_per_theme)
-    return candidates.anime_ids[np.array(feed, dtype=int)]
+    positions = np.array(feed, dtype=int)
+    return candidates.anime_ids[positions]

@@ -46,8 +46,10 @@ def load_posters(item_ids: np.ndarray) -> pd.DataFrame:
     posters = pd.read_csv(config.POSTERS, usecols=["anime_id", "preview_url", "main_url"])
     posters = posters.rename(columns={"preview_url": "poster_url", "main_url": "poster_main_url"})
     posters = posters[posters["anime_id"].isin(item_ids)]
-    n_with = logs.num(int(posters["poster_url"].notna().sum()))
-    logger.info("постеры: %s из %s аниме каталога", n_with, logs.num(len(item_ids)))
+    poster_count = posters["poster_url"].count()
+    n_with = logs.num(poster_count)
+    total = logs.num(item_ids.size)
+    logger.info("постеры: %s из %s аниме каталога", n_with, total)
     return posters[columns]
 
 
@@ -61,7 +63,9 @@ def genre_names(item_ids: np.ndarray) -> pd.Series:
     anime_genres = anime_genres[anime_genres["anime_id"].isin(item_ids)]
     names = pd.read_csv(config.SOURCE / "genres.csv", usecols=["genre_id", "russian"])
     named = anime_genres.merge(names, on="genre_id")
-    return named.groupby("anime_id")["russian"].agg(", ".join).rename("genres")
+    grouped = named.groupby("anime_id")["russian"]
+    genres = grouped.agg(", ".join)
+    return genres.rename("genres")
 
 
 def anime_directory(item_ids: np.ndarray) -> pd.DataFrame:
@@ -103,7 +107,8 @@ def export_retrieval(table: pd.DataFrame, catalog: np.ndarray, manifest: dict) -
     retrieval_manifest = {**manifest, "model": retrieval.name, "items": len(item_ids), "settings": settings}
     directory = anime_directory(item_ids)
     save_retrieval(RETRIEVAL_ARTIFACTS, retrieval, item_ids, directory, retrieval_manifest)
-    logger.info("retrieval %s: аниме %s, сохранено в %s", retrieval.name, logs.num(len(item_ids)), RETRIEVAL_ARTIFACTS)
+    count = logs.num(item_ids.size)
+    logger.info("retrieval %s: аниме %s, сохранено в %s", retrieval.name, count, RETRIEVAL_ARTIFACTS)
     return item_ids
 
 
@@ -142,10 +147,19 @@ def export_ranker(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
 
     ranker = RankerArtifacts(model=model, columns=columns, item_features=item_features,
                              popularity=popularity, links=links, genres=genres)
-    ranker_manifest = {**manifest, "train_lists": int(train["user_id"].nunique()), "train_rows": len(train),
-                       "ranking_data": config.RANKING_DATA.name, "settings": as_manifest(ranking=RANKING)}
+    # Фиксируем объём обучающей выборки и настройки модели.
+    train_users = train["user_id"].nunique()
+    settings = as_manifest(ranking=RANKING)
+    ranker_manifest = {
+        **manifest,
+        "train_lists": int(train_users),
+        "train_rows": len(train),
+        "ranking_data": config.RANKING_DATA.name,
+        "settings": settings,
+    }
     save_ranker(RANKER_ARTIFACTS, ranker, ranker_manifest)
-    logger.info("CatBoost: %d признаков, связей %s, сохранено в %s", len(columns), logs.num(len(links)), RANKER_ARTIFACTS)
+    link_count = logs.num(links.shape[0])
+    logger.info("CatBoost: %d признаков, связей %s, сохранено в %s", len(columns), link_count, RANKER_ARTIFACTS)
 
 
 def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> None:
@@ -155,7 +169,8 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     :param item_ids: anime_id каталога по возрастанию.
     :param manifest: Общая сводка сборки.
     """
-    catalog_ids = set(item_ids.tolist())
+    ids = item_ids.tolist()
+    catalog_ids = set(ids)
     prequels = franchise.load_prequels(catalog_ids)
     franchise_of = franchise.load_franchise_names()
     franchise_of = franchise_of[franchise_of.index.isin(item_ids)]
@@ -169,7 +184,9 @@ def export_rerank(table: pd.DataFrame, item_ids: np.ndarray, manifest: dict) -> 
     themes = anime.load_anime_themes()
     themes = themes[themes["anime_id"].isin(item_ids)]
     save_rerank(RERANK_ARTIFACTS, prequels, franchise_of, popularity, themes, RERANK, manifest)
-    logger.info("правила ленты: приквелы у %s аниме, сохранено в %s", logs.num(len(prequels)), RERANK_ARTIFACTS)
+    with_prequels = len(prequels)
+    count = logs.num(with_prequels)
+    logger.info("правила ленты: приквелы у %s аниме, сохранено в %s", count, RERANK_ARTIFACTS)
 
 
 def export_all() -> None:

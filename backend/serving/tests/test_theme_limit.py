@@ -15,7 +15,9 @@ def feed(k: int, max_per_theme: int | None) -> list[int]:
     rules = FeedRules(franchise_of=FRANCHISE, prequels={}, max_per_franchise=None, popularity_weight=0.0,
                       require_prequel=False, theme_of=THEME_OF, max_per_theme=max_per_theme)
     candidates = Candidates(ANIME, SCORES, np.zeros(5))
-    return rerank(candidates, set(), rules, k=k).tolist()
+    completed = set()
+    feed = rerank(candidates, completed, rules, k=k)
+    return feed.tolist()
 
 
 def test_without_theme_limit_keeps_order():

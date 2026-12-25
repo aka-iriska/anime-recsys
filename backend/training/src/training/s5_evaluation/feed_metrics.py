@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -39,7 +40,9 @@ def links_from(links: pd.DataFrame, kinds: tuple[str, ...]) -> dict[int, set[int
     :returns: {source: множество связанных anime_id}.
     """
     chosen = links[links["link"].isin(kinds)]
-    return chosen.groupby("source")["anime_id"].apply(set).to_dict()
+    groups = chosen.groupby("source")["anime_id"]
+    linked = groups.apply(set)
+    return linked.to_dict()
 
 
 def linked_to_history(history: list[int], linked: dict[int, set[int]]) -> set[int]:
@@ -51,7 +54,8 @@ def linked_to_history(history: list[int], linked: dict[int, set[int]]) -> set[in
     """
     result = set()
     for anime_id in history:
-        result |= linked.get(anime_id, set())
+        neighbours = linked.get(anime_id, ())
+        result.update(neighbours)
     return result
 
 
@@ -65,7 +69,7 @@ def user_signals(table: pd.DataFrame, group: str) -> dict[int, labels.UserSignal
     inputs = table[table["split"] == f"{group}_input"]
     result = {}
     for user_id, rows in inputs.groupby("user_id"):
-        entries = [labels.ListEntry(int(r.anime_id), r.status, int(r.score)) for r in rows.itertuples()]
+        entries = [labels.ListEntry(int(row.anime_id), row.status, int(row.score)) for row in rows.itertuples()]
         result[int(user_id)] = labels.split_entries(entries)
     return result
 
@@ -115,8 +119,16 @@ def build_feeds(recommender: Recommender, signals: dict[int, labels.UserSignals]
     feeds = []
     for user_id in sorted(signals):
         feed = build_pages(recommender, signals[user_id], pages)
-        feeds.append(UserFeed(user_id=user_id, signals=signals[user_id], feed=feed))
+        user_feed = UserFeed(user_id=user_id, signals=signals[user_id], feed=feed)
+        feeds.append(user_feed)
     return feeds
+
+
+def share_in(page: np.ndarray, ids: list[int]) -> float:
+    """Возвращает долю позиций непустой страницы, занятых указанными тайтлами."""
+    matches = np.isin(page, ids)
+    share = matches.mean()
+    return float(share)
 
 
 def linked_shares(feeds: list[UserFeed], sequels: dict[int, set[int]], related: dict[int, set[int]]) -> pd.DataFrame:
@@ -137,9 +149,12 @@ def linked_shares(feeds: list[UserFeed], sequels: dict[int, set[int]], related: 
         linked_ids = linked_to_history(user.signals.positives, related)
 
         # доли мест ленты
-        in_sequels = np.isin(user.feed, list(sequel_ids))
-        in_linked = np.isin(user.feed, list(linked_ids))
-        rows[user.user_id] = {"sequel_share": float(in_sequels.mean()), "linked_share": float(in_linked.mean())}
+        sequel_titles = list(sequel_ids)
+        related_titles = list(linked_ids)
+        rows[user.user_id] = {
+            "sequel_share": share_in(user.feed, sequel_titles),
+            "linked_share": share_in(user.feed, related_titles),
+        }
     return pd.DataFrame.from_dict(rows, orient="index").sort_index()
 
 
@@ -194,25 +209,45 @@ def influence(recommender: Recommender, feeds: list[UserFeed], sample: int = INF
     for user in feeds:
         positives = user.signals.positives
         history = recommender.catalog_history(positives)
-        if len(history) < 2:
+        history_size = len(history)
+        if history_size < 2:
             continue
 
         # случайные аниме истории
-        n_checked = min(sample, len(history))
+        original = set(user.feed)
+        n_checked = min(sample, history_size)
         checked = rng.choice(history, size=n_checked, replace=False)
         for anime_id in checked.tolist():
             # та же лента без одного аниме истории; само аниме по-прежнему не показываем
             reduced = [a for a in positives if a != anime_id]
-            reduced_signals = labels.UserSignals(positives=reduced, negatives=user.signals.negatives,
-                                                   seen=user.signals.seen, favourites=user.signals.favourites,
-                                                   below_mean=user.signals.below_mean)
+            reduced_signals = replace(user.signals, positives=reduced)
             feed = build_feed(recommender, reduced_signals)
-            changed = len(set(feed.tolist()) - set(user.feed.tolist()))
-            rows.append({"user_id": user.user_id, "anime_id": int(anime_id), "history_size": len(history),
-                         "changed": changed})
+
+            # Считаем новые тайтлы, перестановка старых не меняет результат.
+            additions = set(feed) - original
+            changed = len(additions)
+            row = {
+                "user_id": user.user_id,
+                "anime_id": int(anime_id),
+                "history_size": history_size,
+                "changed": changed,
+            }
+            rows.append(row)
+
     result = pd.DataFrame(rows)
     logs.table(logger, "влияние аниме истории на ленту", result)
     return result
+
+
+def most_frequent_theme_count(page: np.ndarray, theme_of: dict[int, frozenset[int]]) -> int:
+    """Считает тайтлы самой частой темы на странице, включая страницы без тем."""
+    counts = Counter()
+    for anime_id in page.tolist():
+        themes = theme_of.get(anime_id, ())
+        counts.update(themes)
+
+    frequencies = counts.values()
+    return max(frequencies, default=0)
 
 
 def theme_repeats(feeds: list[UserFeed], theme_of: dict[int, frozenset[int]], k: int = K) -> pd.DataFrame:
@@ -228,19 +263,21 @@ def theme_repeats(feeds: list[UserFeed], theme_of: dict[int, frozenset[int]], k:
     for user in feeds:
         if len(user.feed) == 0:
             continue
-        page_max = []
-        for start in range(0, len(user.feed), k):
+        # Находим максимум для каждой страницы, включая последнюю неполную.
+        feed_size = len(user.feed)
+        maxima = []
+        for start in range(0, feed_size, k):
             page = user.feed[start:start + k]
+            count = most_frequent_theme_count(page, theme_of)
+            maxima.append(count)
 
-            # сколько аниме страницы у каждой темы
-            counts = {}
-            for anime_id in page.tolist():
-                for theme in theme_of.get(anime_id, ()):
-                    counts[theme] = counts.get(theme, 0) + 1
-            page_max.append(max(counts.values(), default=0))
-        page_max = np.array(page_max)
-        rows[user.user_id] = {"max_theme": page_max.mean(), "repeat_share": (page_max >= THEME_REPEAT).mean()}
-    return pd.DataFrame.from_dict(rows, orient="index").sort_index()
+        # Сводим повторы на страницах к двум показателям пользователя.
+        page_max = np.array(maxima)
+        repeated = page_max >= THEME_REPEAT
+        rows[user.user_id] = {"max_theme": page_max.mean(), "repeat_share": repeated.mean()}
+
+    result = pd.DataFrame.from_dict(rows, orient="index")
+    return result.sort_index()
 
 
 def user_metrics(feeds: list[UserFeed], cases: dict, links: pd.DataFrame, influence_rows: pd.DataFrame,
@@ -256,16 +293,23 @@ def user_metrics(feeds: list[UserFeed], cases: dict, links: pd.DataFrame, influe
     :returns: DataFrame с индексом user_id (NaN там, где метрика для пользователя не определена).
     """
     sequels = links_from(links, (SEQUEL,))
-    related = links_from(links, tuple(links["link"].unique()))
+    kinds = links["link"].unique()
+    link_types = tuple(kinds)
+    related = links_from(links, link_types)
     outside = outside_franchise_cases(feeds, cases, related)
     shares = linked_shares(feeds, sequels, related)
+
+    # Для NDCG и Recall используем один расчёт метрик на полном наборе ответов.
+    overall = accuracy(feeds, cases, k)
+    independent = accuracy(feeds, outside, k)
+    changes = influence_rows.groupby("user_id")["changed"]
     columns = {
-        f"ndcg@{k}": accuracy(feeds, cases, k)[f"ndcg@{k}"],
-        f"recall@{k}": accuracy(feeds, cases, k)[f"recall@{k}"],
-        f"ndcg@{k} вне франшиз истории": accuracy(feeds, outside, k)[f"ndcg@{k}"],
+        f"ndcg@{k}": overall[f"ndcg@{k}"],
+        f"recall@{k}": overall[f"recall@{k}"],
+        f"ndcg@{k} вне франшиз истории": independent[f"ndcg@{k}"],
         "доля мест: продолжение истории": shares["sequel_share"],
         "доля мест: связано с историей": shares["linked_share"],
-        "мест меняется без одного аниме истории": influence_rows.groupby("user_id")["changed"].mean(),
+        "мест меняется без одного аниме истории": changes.mean(),
     }
     if recommender is not None:
         repeats = theme_repeats(feeds, recommender.rules.theme_of)
@@ -284,18 +328,36 @@ def page_profile(feeds: list[UserFeed], links: pd.DataFrame, hits: set[int], k: 
     :returns: DataFrame: индекс - номер страницы (с 1), колонки - средние доли по пользователям.
     """
     sequels = links_from(links, (SEQUEL,))
-    related = links_from(links, tuple(links["link"].unique()))
+    kinds = links["link"].unique()
+    link_types = tuple(kinds)
+    related = links_from(links, link_types)
+    hit_ids = list(hits)
+
+    # Списки связанных тайтлов одинаковы для всех страниц пользователя.
     rows = []
     for user in feeds:
-        sequel_ids = linked_to_history(user.signals.positives, sequels)
-        linked_ids = linked_to_history(user.signals.positives, related)
-        for start in range(0, len(user.feed), k):
+        history = user.signals.positives
+        sequel_ids = linked_to_history(history, sequels)
+        linked_ids = linked_to_history(history, related)
+        sequel_titles = list(sequel_ids)
+        related_titles = list(linked_ids)
+
+        # Вычисляем доли по фактической длине каждой страницы.
+        feed_size = len(user.feed)
+        for start in range(0, feed_size, k):
             page = user.feed[start:start + k]
-            rows.append({"страница": start // k + 1,
-                         "продолжения истории": np.isin(page, list(sequel_ids)).mean(),
-                         "связано с историей": np.isin(page, list(linked_ids)).mean(),
-                         "хиты": np.isin(page, list(hits)).mean()})
-    return pd.DataFrame(rows).groupby("страница").mean()
+            row = {
+                "страница": start // k + 1,
+                "продолжения истории": share_in(page, sequel_titles),
+                "связано с историей": share_in(page, related_titles),
+                "хиты": share_in(page, hit_ids),
+            }
+            rows.append(row)
+
+    # Усредняем показатели страниц с одинаковым номером.
+    table = pd.DataFrame(rows)
+    pages = table.groupby("страница")
+    return pages.mean()
 
 
 def prepare(group: str = "val") -> tuple[Recommender, list[UserFeed], dict, pd.DataFrame]:
@@ -338,5 +400,7 @@ def report_feed_metrics() -> None:
         estimate = stats.summarize(values)
         rows[column] = {"mean": estimate.mean, "low": estimate.low, "high": estimate.high, "users": len(values)}
     table = pd.DataFrame.from_dict(rows, orient="index")
-    print(table.round(4).to_string())
+    rounded = table.round(4)
+    summary = rounded.to_string()
+    print(summary)
     print(f"доля проверенных аниме истории без влияния: {(influence_rows['changed'] == 0).mean():.3f}")

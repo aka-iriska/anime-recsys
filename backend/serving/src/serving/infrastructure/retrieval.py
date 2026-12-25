@@ -26,11 +26,13 @@ def save_retrieval(path: Path, retrieval: EaseRetrieval, item_ids: np.ndarray, a
     path.mkdir(parents=True, exist_ok=True)
 
     # массив модели и её параметры
-    np.save(path / "weights.npy", retrieval.weights.astype(np.float32))
+    weights = retrieval.weights.astype(np.float32, copy=False)
+    np.save(path / "weights.npy", weights)
     description = {"model": retrieval.name, "params": asdict(retrieval.params)}
 
     # общее: порядок аниме, справочник, сводка
-    np.save(path / "item_ids.npy", item_ids.astype(np.int64))
+    ids = item_ids.astype(np.int64, copy=False)
+    np.save(path / "item_ids.npy", ids)
     anime.to_csv(path / "anime.csv", index=False)
     with (path / "retrieval.json").open("w", encoding="utf-8") as handle:
         json.dump(description, handle, ensure_ascii=False, indent=2)

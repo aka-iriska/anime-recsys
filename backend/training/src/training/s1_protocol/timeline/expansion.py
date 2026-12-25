@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,7 +12,8 @@ def freeze_cases(table, users, items):
     """Фиксирует ответы B до отбора кандидатов, сохраняя пользователей с промахами."""
     history = table[table.part == "history"]
     catalog = history.loc[history.eligible, "anime_id"].unique()
-    if not np.array_equal(np.sort(catalog), items):
+    catalog = np.sort(catalog)
+    if not np.array_equal(catalog, items):
         raise ValueError("Каталог E23 не совпадает с историей B")
     targets = table[(table.part == "target") & table.eligible & (table.r > 0)]
     answers = targets.loc[targets.user_id.isin(users), ["user_id", "anime_id", "r"]]
@@ -20,10 +22,30 @@ def freeze_cases(table, users, items):
     return answers.sort_values(["user_id", "anime_id"])
 
 
+def save_reference(output: Path, files: dict[str, str]) -> None:
+    """Сохраняет условия сравнения, проверяя совпадение уже записанных файлов.
+
+    :param output: Каталог эталонного среза.
+    :param files: Содержимое файлов по именам.
+    """
+    output.mkdir(exist_ok=True)
+    for name, content in files.items():
+        path = output / name
+        data = content.encode("utf-8")
+
+        # Повторный запуск не должен менять зафиксированные данные.
+        if not path.exists():
+            path.write_bytes(data)
+        elif path.read_bytes() != data:
+            raise ValueError(f"Зафиксированные данные изменились: {name}")
+
+
 def run() -> None:
     """Сохраняет неизменяемые условия сравнения E27 на основе локальных артефактов v1."""
     folder = config.PROCESSED / "ease_v1_window_b"
-    summary = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
+    metrics_path = folder / "metrics.json"
+    with metrics_path.open(encoding="utf-8") as handle:
+        summary = json.load(handle)
     scores = pd.read_csv(config.PROCESSED / "temporal_ranker_v1" / "scores.csv")
     table = pd.read_csv(folder / "window.csv", dtype={"r": "Int8"})
     items = np.load(folder / "anime_ids.npy")
@@ -33,7 +55,8 @@ def run() -> None:
 
     # Берём исходные границы из запусков A и B до расширения выборки.
     path_a = config.PROCESSED / "ranking_v1_window_a" / "summary.json"
-    training = json.loads(path_a.read_text(encoding="utf-8"))
+    with path_a.open(encoding="utf-8") as handle:
+        training = json.load(handle)
     if training["end"] != summary["start"]:
         raise ValueError("Изменились границы окон")
     manifest = {
@@ -44,16 +67,11 @@ def run() -> None:
 
     # Повторный запуск проверяет уже сохранённые условия, не заменяя их.
     output = config.PROCESSED / "e27_reference"
-    output.mkdir(exist_ok=True)
+    catalog = pd.DataFrame({"anime_id": items})
     files = {
         "manifest.json": json.dumps(manifest, indent=2),
-        "catalog.csv": pd.DataFrame({"anime_id": items}).to_csv(index=False),
+        "catalog.csv": catalog.to_csv(index=False),
         "targets.csv": answers.to_csv(index=False),
     }
-    for name, content in files.items():
-        path = output / name
-        if path.exists() and path.read_bytes() != content.encode("utf-8"):
-            raise ValueError(f"Зафиксированные данные изменились: {name}")
-        if not path.exists():
-            path.write_bytes(content.encode("utf-8"))
+    save_reference(output, files)
     print(files["manifest.json"])

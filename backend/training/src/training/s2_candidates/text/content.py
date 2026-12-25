@@ -62,7 +62,9 @@ def tfidf_vectors(binary: csr_matrix) -> csr_matrix:
 
     # Для тайтла без признаков оставляем нулевую строку.
     squared = weighted.power(2).sum(axis=1)
-    norms = np.sqrt(np.asarray(squared).ravel())
+    squared_norms = np.asarray(squared)
+    flat = squared_norms.ravel()
+    norms = np.sqrt(flat)
     norms[norms == 0] = 1
     normalized = weighted.multiply(1 / norms[:, None])
     return normalized.tocsr()
@@ -237,8 +239,9 @@ def evaluate(
         profile = history.iloc[profiles[user]]
         lists = candidate_lists(profile, items, weights, binary, vectors, semantic)
         relevant = set(answers.anime_id)
-        for row in compare_hits(lists, relevant):
-            records.append({"user_id": user, **row})
+        comparisons = compare_hits(lists, relevant)
+        user_rows = [{"user_id": user, **row} for row in comparisons]
+        records.extend(user_rows)
     return pd.DataFrame(records)
 
 

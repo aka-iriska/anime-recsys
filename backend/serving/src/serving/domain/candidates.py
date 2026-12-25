@@ -43,9 +43,13 @@ class EaseRetrieval:
         :param below_mean: Номера аниме с оценкой ниже средней.
         :returns: Вектор формы (n_items,).
         """
-        disliked = sorted(set(below_mean))
-        liked = [column for column in positives if column not in set(disliked)]
+        # Оценки ниже средней исключаем из положительной части профиля.
+        negative_columns = set(below_mean)
+        liked = [column for column in positives if column not in negative_columns]
         scores = self.weights[liked].sum(axis=0, dtype=np.float64)
+
+        # Сохраняем стабильный порядок суммирования отрицательных вкладов.
+        disliked = sorted(negative_columns)
         if disliked and self.params.negative_weight > 0:
             pushed = self.weights[disliked].sum(axis=0, dtype=np.float64)
             scores = scores - self.params.negative_weight * pushed
@@ -70,4 +74,5 @@ class EaseRetrieval:
         :returns: Позиция в history.
         """
         contribution = self.weights[history, candidate]
-        return int(np.argmax(contribution))
+        position = np.argmax(contribution)
+        return int(position)

@@ -27,14 +27,14 @@ def build_matrix(rows: pd.DataFrame, item_ids: np.ndarray) -> tuple[csr_matrix, 
     """
     user_column = rows["user_id"].to_numpy()
     anime_column = rows["anime_id"].to_numpy()
-    user_ids = np.sort(np.unique(user_column))
+    user_ids = np.unique(user_column)
 
     # номер строки и столбца для каждой пары
     row_index = np.searchsorted(user_ids, user_column)
     column_index = np.searchsorted(item_ids, anime_column)
 
     # 1 там, где пользователь отметил аниме (повтор пары не суммируется)
-    values = np.ones(len(row_index), dtype=np.float32)
+    values = np.ones(row_index.size, dtype=np.float32)
     shape = (len(user_ids), len(item_ids))
     matrix = csr_matrix((values, (row_index, column_index)), shape=shape)
     matrix.data[:] = 1.0

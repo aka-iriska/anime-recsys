@@ -68,7 +68,7 @@ def test_warm_users_need_five_catalog_positives():
     """Негатив и неизвестное не входят в пять позитивов, новичков считаем отдельно."""
     table = pd.DataFrame({
         "user_id": [1] * 6 + [2] * 7,
-        "anime_id": list(range(6)) + list(range(7)),
+        "anime_id": [*range(6), *range(7)],
         "eligible": True,
         "part": ["history"] * 5 + ["target"] + ["history"] * 6 + ["target"],
         "r": [1, 2, 3, 2, 1, 3, 1, 2, 3, 1, -1, None, 2],

@@ -51,7 +51,7 @@ def solve_columns(gram: np.ndarray, regularization: float, prior: np.ndarray | N
         free = identity[:, columns] - regularization * (inverse @ (identity[:, columns] - prior[:, columns]))
 
     # поправка μ_j: обнуляет b_jj (аниме не предсказывает само себя)
-    rows = np.arange(len(columns))
+    rows = np.arange(columns.size)
     diagonal_free = free[columns, rows]
     diagonal_inverse = inverse_columns[columns, rows]
     correction = diagonal_free / diagonal_inverse
@@ -74,14 +74,16 @@ def fit_ease(gram: np.ndarray, regularization: float | np.ndarray, prior: np.nda
     :returns: Матрица весов B (n_items, n_items) типа float32 с нулевой диагональю.
     """
     n_items = gram.shape[0]
-    strengths = np.broadcast_to(np.asarray(regularization, dtype=np.float64), (n_items,))
+    penalties = np.asarray(regularization, dtype=np.float64)
+    strengths = np.broadcast_to(penalties, (n_items,))
     weights = np.zeros((n_items, n_items), dtype=np.float32)
 
     # столбцы группами по λ: на каждую группу одна инверсия
     for value in np.unique(strengths):
         columns = np.flatnonzero(strengths == value)
-        weights[:, columns] = solve_columns(gram, float(value), prior, columns)
-        logger.debug("EASE: λ = %g для %d столбцов", value, len(columns))
+        strength = float(value)
+        weights[:, columns] = solve_columns(gram, strength, prior, columns)
+        logger.debug("EASE: λ = %g для %d столбцов", value, columns.size)
 
     logs.matrix(logger, "EASE: веса аниме -> аниме", weights)
     return weights

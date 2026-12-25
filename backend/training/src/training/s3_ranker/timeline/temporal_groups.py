@@ -26,11 +26,37 @@ def retrieve(history, users, items, weights, window="A"):
         top = temporal_eval.unseen_top(scores, known)
 
         # Номер строки внутри запроса начинается с единицы.
-        frames.append(pd.DataFrame({
-            "group": window, "user_id": user, "anime_id": items[top],
-            "retrieval_score": scores[top], "retrieval_rank": np.arange(1, len(top) + 1),
-        }))
+        ranks = np.arange(1, top.size + 1)
+        frame = pd.DataFrame({
+            "group": window,
+            "user_id": user,
+            "anime_id": items[top],
+            "retrieval_score": scores[top],
+            "retrieval_rank": ranks,
+        })
+        frames.append(frame)
     return pd.concat(frames, ignore_index=True)
+
+
+def window_candidates(history, positives, users, window):
+    """Обучает EASE по истории окна и возвращает каталог и кандидатов без меток.
+
+    :param history: Доступные записи списка на начало окна.
+    :param positives: Положительная часть истории.
+    :param users: Идентификаторы оцениваемых пользователей.
+    :param window: Имя окна.
+    :returns: Отсортированные идентификаторы тайтлов и таблица кандидатов.
+    """
+    # Столбцы матрицы и индексы EASE используют единый порядок каталога.
+    catalog = history.anime_id.unique()
+    items = np.sort(catalog)
+    matrix, _ = build_matrix(positives, items)
+
+    # Отбираем тайтлы до присоединения ответов окна.
+    gram = ease.gram_matrix(matrix)
+    weights = ease.fit_ease(gram, EASE.regularization)
+    candidates = retrieve(history, users, items, weights, window)
+    return items, candidates
 
 
 def label_candidates(candidates, table):
@@ -38,7 +64,9 @@ def label_candidates(candidates, table):
     keys = ["user_id", "anime_id"]
     answers = table.loc[table.part == "target", keys + ["r"]]
     rows = candidates.merge(answers, how="left", on=keys, validate="one_to_one")
-    rows["label"] = rows.r.fillna(0).clip(lower=0).astype(int)
+    observed = rows.r.fillna(0)
+    gains = observed.clip(lower=0)
+    rows["label"] = gains.astype(int)
     return rows
 
 
@@ -50,17 +78,21 @@ def training_rows(rows):
 
 def score_groups(rows, targets, order="retrieval_rank"):
     """Считает NDCG@10 и потолок при идеальной перестановке сотни кандидатов."""
-    lists = rows.sort_values(order, kind="stable").groupby("user_id").anime_id.agg(list)
+    # Внутри группы сохраняем исходный порядок при равенстве баллов.
+    ordered = rows.sort_values(order, kind="stable")
+    grouped = ordered.groupby("user_id")
+    lists = grouped.anime_id.agg(list)
+
+    # Оцениваем также пользователей, чьи ответы не попали в кандидаты.
     scores = []
     for user, answers in targets.groupby("user_id"):
-        relevant = dict(zip(answers.anime_id, answers.r, strict=True))
+        pairs = zip(answers.anime_id, answers.r, strict=True)
+        relevant = dict(pairs)
         ranked = lists.get(user, [])
         ideal_pool = sorted(ranked, key=lambda item: relevant.get(item, 0), reverse=True)
-        scores.append({
-            "user_id": user,
-            "ndcg@10": metrics.graded_ndcg_at_k(ranked, relevant, 10),
-            "ceiling@10": metrics.graded_ndcg_at_k(ideal_pool, relevant, 10),
-        })
+        actual = metrics.graded_ndcg_at_k(ranked, relevant, 10)
+        ceiling = metrics.graded_ndcg_at_k(ideal_pool, relevant, 10)
+        scores.append({"user_id": user, "ndcg@10": actual, "ceiling@10": ceiling})
     return pd.DataFrame(scores)
 
 
@@ -68,13 +100,10 @@ def run() -> None:
     """Готовит группы A и проверяет их загрузку в CatBoost без обучения и обращения к B или C."""
     table, start, end = temporal.load_window("A")
     history, positives, targets, cold = temporal_eval.validation_groups(table)
-    items = np.sort(history.anime_id.unique())
-    matrix, _ = build_matrix(positives, items)
-    gram = ease.gram_matrix(matrix)
-    weights = ease.fit_ease(gram, EASE.regularization)
+    users = targets.user_id.unique()
 
     # Сначала замораживаем выдачу, затем раскрываем ответы для разметки.
-    candidates = retrieve(history, targets.user_id.unique(), items, weights)
+    items, candidates = window_candidates(history, positives, users, "A")
     rows = label_candidates(candidates, table)
     scores = score_groups(rows, targets)
     train = training_rows(rows)
@@ -87,12 +116,21 @@ def run() -> None:
     output.mkdir(exist_ok=True)
     train.to_csv(output / "train.csv", index=False)
     scores.to_csv(output / "scores.csv", index=False)
-    summary = dict(
-        start=str(start), end=str(end), catalog=len(items), cold=cold, users=len(scores),
-        targets=len(targets), groups=train.user_id.nunique(), rows=pool.num_row(),
-        features=FEATURES, labels=train.label.value_counts().to_dict(),
-        ease_ndcg10=scores["ndcg@10"].mean(), ceiling10=scores["ceiling@10"].mean(),
-    )
+    label_counts = train.label.value_counts()
+    summary = {
+        "start": str(start),
+        "end": str(end),
+        "catalog": len(items),
+        "cold": cold,
+        "users": len(scores),
+        "targets": len(targets),
+        "groups": train.user_id.nunique(),
+        "rows": pool.num_row(),
+        "features": FEATURES,
+        "labels": label_counts.to_dict(),
+        "ease_ndcg10": scores["ndcg@10"].mean(),
+        "ceiling10": scores["ceiling@10"].mean(),
+    }
     report = json.dumps(summary, indent=2, allow_nan=False)
     (output / "summary.json").write_text(report, encoding="utf-8")
     print(report)

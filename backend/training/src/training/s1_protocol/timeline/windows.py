@@ -77,6 +77,14 @@ def is_below_usual(score: int, user_mean: float | None) -> bool:
     return score < user_mean
 
 
+def is_negative_response(state: ListState, user_mean: float | None) -> bool:
+    """Считает негативом оценку ниже обычной или отказ после порога просмотра."""
+    if is_below_usual(state.score, user_mean):
+        return True
+    enough_episodes = state.episodes >= LABELS.min_episodes_negative_drop
+    return state.status == "dropped" and enough_episodes
+
+
 def response_label(final_state: ListState, user_mean: float | None) -> int | None:
     """Метка r ответа по состоянию на конец окна (docs/redesign_plan.md, таблица "Метка").
 
@@ -87,10 +95,11 @@ def response_label(final_state: ListState, user_mean: float | None) -> int | Non
     :param user_mean: Средняя явная оценка пользователя до начала окна, либо None.
     :returns: 3, 2, 1, NEGATIVE или None (неизвестно).
     """
-    if is_below_usual(final_state.score, user_mean):
+    # Негатив имеет приоритет даже для досмотренного тайтла.
+    if is_negative_response(final_state, user_mean):
         return NEGATIVE
-    if final_state.status == "dropped" and final_state.episodes >= LABELS.min_episodes_negative_drop:
-        return NEGATIVE
+
+    # Выбираем самое сильное подтверждение интереса.
     if is_above_usual(final_state.score, user_mean):
         return 3
     if final_state.status in FINISHED:

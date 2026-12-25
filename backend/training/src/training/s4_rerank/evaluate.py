@@ -214,8 +214,12 @@ def franchise_stats(feeds: dict[int, np.ndarray], franchise_of: pd.Series) -> tu
 
         # сколько аниме у самой частой франшизы ленты
         counts = names.value_counts()
-        max_franchise.append(counts.max())
-    return repeats / slots, float(np.mean(max_franchise))
+        most_common = counts.max()
+        max_franchise.append(most_common)
+
+    repeat_share = repeats / slots
+    mean_maximum = np.mean(max_franchise)
+    return repeat_share, float(mean_maximum)
 
 
 def prequel_violations(feeds: dict[int, np.ndarray], completed: dict[int, set[int]],
@@ -232,7 +236,9 @@ def prequel_violations(feeds: dict[int, np.ndarray], completed: dict[int, set[in
     for user_id, feed in feeds.items():
         user_completed = completed.get(user_id, set())
         allowed = allowed_by_prequel(feed, user_completed, prequels)
-        violations += int((~allowed).sum())
+        forbidden = ~allowed
+        count = forbidden.sum()
+        violations += int(count)
         slots += len(feed)
     return violations / slots
 

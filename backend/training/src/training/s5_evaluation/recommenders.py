@@ -45,7 +45,9 @@ def train_only_recommender(table: pd.DataFrame, catalog: np.ndarray) -> tuple[Re
     is_train_completed = (table["split"] == "train") & (table["status"] == "completed")
     viewers = table[is_train_completed].groupby("anime_id")["user_id"].nunique()
     viewers = viewers.reindex(item_ids, fill_value=0)
-    rules = replace(rules, popularity=np.log1p(viewers).astype(float))
+    log_counts = np.log1p(viewers)
+    popularity = log_counts.astype(float)
+    rules = replace(rules, popularity=popularity)
     recommender = Recommender(retrieval, item_ids, anime, ranker, rules)
     return recommender, viewers
 

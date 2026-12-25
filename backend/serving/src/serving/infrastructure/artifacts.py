@@ -17,6 +17,18 @@ RERANK_ARTIFACTS = config.MODELS / "rerank_v0"  # данные и настрой
 RANKER_ARTIFACTS = config.MODELS / "ranker_v0"  # CatBoost и данные каталога для признаков пары
 
 
+def save_anime_values(path: Path, values: pd.Series, column: str) -> None:
+    """Сохраняет признак аниме в CSV с явной колонкой идентификатора.
+
+    :param path: Путь к файлу.
+    :param values: Значения признака с индексом по аниме.
+    :param column: Название признака в файле.
+    """
+    indexed = values.rename_axis("anime_id")
+    table = indexed.reset_index(name=column)
+    table.to_csv(path, index=False)
+
+
 def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Series, popularity: pd.Series,
                 themes: pd.DataFrame, settings: RerankSettings, manifest: dict) -> None:
     """Сохраняет данные каталога и настройки, нужные правилам ленты в выдаче.
@@ -33,9 +45,12 @@ def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Seri
 
     # приквелы - по строке на пару «аниме, его приквел»
     pairs = [(anime_id, prequel) for anime_id, own in prequels.items() for prequel in sorted(own)]
-    pd.DataFrame(pairs, columns=["anime_id", "prequel_id"]).to_csv(path / "prequels.csv", index=False)
-    franchise_of.rename_axis("anime_id").reset_index(name="franchise").to_csv(path / "franchise.csv", index=False)
-    popularity.rename_axis("anime_id").reset_index(name="popularity").to_csv(path / "popularity.csv", index=False)
+    prequel_table = pd.DataFrame(pairs, columns=["anime_id", "prequel_id"])
+    prequel_table.to_csv(path / "prequels.csv", index=False)
+
+    # Сохраняем признаки для ограничений и штрафов при выдаче.
+    save_anime_values(path / "franchise.csv", franchise_of, "franchise")
+    save_anime_values(path / "popularity.csv", popularity, "popularity")
     themes.to_csv(path / "themes.csv", index=False)
     with (path / "settings.json").open("w", encoding="utf-8") as handle:
         settings_dict = asdict(settings)
@@ -51,7 +66,10 @@ def load_rerank(path: Path) -> RerankRules:
     :returns: RerankRules.
     """
     pairs = pd.read_csv(path / "prequels.csv")
-    prequels = pairs.groupby("anime_id")["prequel_id"].apply(set).to_dict()
+    groups = pairs.groupby("anime_id")["prequel_id"]
+    prequel_sets = groups.apply(set)
+    prequels = prequel_sets.to_dict()
+
     franchise_table = pd.read_csv(path / "franchise.csv")
     franchise_of = franchise_table.set_index("anime_id")["franchise"]
     popularity_table = pd.read_csv(path / "popularity.csv")
@@ -82,7 +100,8 @@ def save_ranker(path: Path, ranker: RankerArtifacts, manifest: dict) -> None:
     path.mkdir(parents=True, exist_ok=True)
     if not isinstance(ranker.model, CatBoostRanker):
         raise TypeError("Для экспорта нужен CatBoostRanker")
-    ranker.model.save_model(str(path / "ranker.cbm"))
+    model_path = str(path / "ranker.cbm")
+    ranker.model.save_model(model_path)
 
     # порядок признаков: модель применяется к колонкам строго в этом порядке
     categorical = [c for c in ranker.columns if c in anime_catalog.CATEGORICAL_FEATURES]
@@ -90,7 +109,7 @@ def save_ranker(path: Path, ranker: RankerArtifacts, manifest: dict) -> None:
     with (path / "features.json").open("w", encoding="utf-8") as handle:
         json.dump(features, handle, ensure_ascii=False, indent=2)
     ranker.item_features.to_csv(path / "item_features.csv")
-    ranker.popularity.rename_axis("anime_id").reset_index(name="popularity").to_csv(path / "popularity.csv", index=False)
+    save_anime_values(path / "popularity.csv", ranker.popularity, "popularity")
     ranker.links.to_csv(path / "links.csv", index=False)
     ranker.genres.to_csv(path / "genres.csv", index=False)
     with (path / "manifest.json").open("w", encoding="utf-8") as handle:
@@ -104,7 +123,8 @@ def load_ranker(path: Path) -> RankerArtifacts:
     :returns: RankerArtifacts.
     """
     model = CatBoostRanker()
-    model.load_model(str(path / "ranker.cbm"))
+    model_path = str(path / "ranker.cbm")
+    model.load_model(model_path)
     with (path / "features.json").open(encoding="utf-8") as handle:
         features = json.load(handle)
 

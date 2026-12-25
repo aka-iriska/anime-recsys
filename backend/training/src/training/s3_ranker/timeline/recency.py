@@ -30,8 +30,12 @@ def add_recency(rows, history, ages, genres):
     recent = positive[positive.days <= RECENT_DAYS]
 
     # Пользовательская активность и последний позитивный отклик на тайтл.
-    rows = rows.join(dated.groupby("user_id").days.min().rename("user_days"), on="user_id")
-    rows = rows.join(positive.groupby("anime_id").days.min().rename("item_days"), on="anime_id")
+    user_days = dated.groupby("user_id").days.min()
+    item_days = positive.groupby("anime_id").days.min()
+    user_days.name = "user_days"
+    item_days.name = "item_days"
+    rows = rows.join(user_days, on="user_id")
+    rows = rows.join(item_days, on="anime_id")
     counts = recent.groupby("anime_id").size()
     rows["recent_positive_users"] = rows.anime_id.map(counts).fillna(0)
 
@@ -45,7 +49,9 @@ def mark_familiar(rows, known, names):
     """Помечает знакомые франшизы без изменения порядка строк."""
     keys = ["user_id", "franchise"]
     pairs = rows.join(names, on="anime_id")
-    return rows.assign(familiar=pd.MultiIndex.from_frame(pairs[keys]).isin(known))
+    index = pd.MultiIndex.from_frame(pairs[keys])
+    familiar = index.isin(known)
+    return rows.assign(familiar=familiar)
 
 
 def load_ages(start: pd.Timestamp) -> pd.Series:
@@ -83,7 +89,8 @@ def enrich(
     # Для диагностики знакомой считаем франшизу любого тайтла списка, включая планы.
     names = franchise.load_franchise_names()
     known = history.join(names, on="anime_id").dropna(subset=["franchise"])
-    pairs = pd.MultiIndex.from_frame(known[["user_id", "franchise"]].drop_duplicates())
+    unique_pairs = known[["user_id", "franchise"]].drop_duplicates()
+    pairs = pd.MultiIndex.from_frame(unique_pairs)
     result = mark_familiar(result, pairs, names)
     targets = mark_familiar(targets, pairs, names)
 
@@ -92,8 +99,10 @@ def enrich(
         ages = load_ages(start)
     kinds = pd.read_csv(config.SOURCE / "genres.csv")
     genres = load_anime_genres()
-    genres = genres[genres.genre_id.isin(kinds.loc[kinds.kind == "genre", "genre_id"])]
-    return add_recency(result, history, ages, genres), targets
+    genre_ids = kinds.loc[kinds.kind == "genre", "genre_id"]
+    genres = genres[genres.genre_id.isin(genre_ids)]
+    result = add_recency(result, history, ages, genres)
+    return result, targets
 
 
 def measure(rows, targets, outside):
@@ -101,10 +110,14 @@ def measure(rows, targets, outside):
     scores = temporal_groups.score_groups(rows, targets, "order").set_index("user_id")
     novel = temporal_groups.score_groups(rows, outside, "order").set_index("user_id")
     scores["outside"] = novel["ndcg@10"]
-    top = rows.sort_values("order", kind="stable").groupby("user_id").head(10)
+
+    # Считаем состав первой десятки после сортировки ранкером.
+    ordered = rows.sort_values("order", kind="stable")
+    top = ordered.groupby("user_id").head(10)
     grouped = top.groupby("user_id")
     scores["hit"] = grouped.label.max().gt(0)
-    scores["sequel"] = top.prequel_completed.gt(0).groupby(top.user_id).mean()
+    sequel = top.prequel_completed.gt(0)
+    scores["sequel"] = sequel.groupby(top.user_id).mean()
     scores["familiar"] = grouped.familiar.mean()
     return scores
 
@@ -126,4 +139,6 @@ def run():
         valid["order"] = temporal_ranker.predict_order(train, valid, columns, RANKING.loss)
         scores = measure(valid, targets, outside)
         scores.to_csv(folder / f"{name}.csv")
-        print(name, scores.mean().to_dict(), flush=True)
+        means = scores.mean()
+        summary = means.to_dict()
+        print(name, summary, flush=True)

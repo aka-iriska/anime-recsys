@@ -17,7 +17,9 @@ def feed(k: int = 3, completed: set[int] | None = None, penalty: np.ndarray | No
     params.update(rule_params)
     rules = FeedRules(franchise_of=FRANCHISE, **params)
     candidates = Candidates(ANIME, scores, popularity, penalty)
-    return rerank(candidates, completed or set(), rules, k=k).tolist()
+    history = completed or set()
+    feed = rerank(candidates, history, rules, k=k)
+    return feed.tolist()
 
 
 def test_without_rules_keeps_ranking_order():
@@ -40,15 +42,20 @@ def test_franchise_limit_backfills_when_not_enough_franchises():
 def test_prequel_rule_hides_sequel_until_prequel_completed():
     """Продолжение скрыто, пока не досмотрен его приквел."""
     prequels = {2: {1}}
-    assert allowed_by_prequel(ANIME, set(), prequels).tolist() == [True, False, True, True, True]
-    assert allowed_by_prequel(ANIME, {1}, prequels).tolist() == [True, True, True, True, True]
+    empty = set()
+    before = allowed_by_prequel(ANIME, empty, prequels)
+    after = allowed_by_prequel(ANIME, {1}, prequels)
+    assert before.tolist() == [True, False, True, True, True]
+    assert after.tolist() == [True, True, True, True, True]
     assert feed(prequels=prequels, require_prequel=True) == [1, 3, 4]
 
 
 def test_any_completed_prequel_is_enough():
     """Для показа продолжения хватает любого досмотренного приквела."""
     prequels = {3: {1, 2}}
-    assert allowed_by_prequel(np.array([3]), {2}, prequels).tolist() == [True]
+    candidates = np.array([3])
+    allowed = allowed_by_prequel(candidates, {2}, prequels)
+    assert allowed.tolist() == [True]
 
 
 def test_popularity_penalty_moves_popular_down():

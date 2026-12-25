@@ -3,11 +3,13 @@ import pandas as pd
 import pytest
 
 from training.s1_protocol.metrics import graded_ndcg_at_k
+from training.s2_candidates import ease
 from training.s3_ranker.timeline.temporal_groups import (
     label_candidates,
     retrieve,
     score_groups,
     training_rows,
+    window_candidates,
 )
 
 
@@ -32,6 +34,30 @@ def test_retrieve_masks_planned_and_breaks_ties():
     rows = retrieve(history, [7], np.arange(1, 5), weights)
     assert rows.anime_id.tolist() == [2, 4]
     assert rows.retrieval_rank.tolist() == [1, 2]
+
+
+def test_window_candidates_keep_catalog_order(monkeypatch):
+    """Каталог включает планы, а матрица EASE учитывает только позитивы."""
+    history = pd.DataFrame({"user_id": [7, 7, 8], "anime_id": [30, 10, 20], "r": [2, None, 1]})
+    positives = history[history.r > 0]
+
+    # Подменяем обучение и проверяем координаты матрицы на входе модели.
+    def fixed_weights(gram, regularization):
+        """Возвращает фиксированные веса для отсортированного каталога."""
+        assert gram.diagonal().tolist() == [0, 1, 1]
+        weights = np.zeros((3, 3))
+        weights[2, 1] = 0.5
+        return weights
+
+    monkeypatch.setattr(ease, "fit_ease", fixed_weights)
+    items, rows = window_candidates(history, positives, [7], "B")
+
+    # План и позитив исключены из выдачи, ответов окна в признаках ещё нет.
+    assert items.tolist() == [10, 20, 30]
+    assert rows.anime_id.tolist() == [20]
+    assert rows.retrieval_score.tolist() == [0.5]
+    assert rows.group.tolist() == ["B"]
+    assert "label" not in rows
 
 
 def test_missing_hits_are_removed_only_from_training():

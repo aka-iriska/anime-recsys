@@ -51,13 +51,14 @@ def test_window_label_report_end_to_end_on_small_synthetic_data():
 
 def test_window_label_report_excludes_import_day_events():
     """Событие в день импорта не делает аниме ответом окна."""
+    event_at = pd.Timestamp("2026-01-15", tz="UTC")
     indexes = report.Indexes(
         rates_by_pair={},
-        history_by_pair={(1, 1): [(pd.Timestamp("2026-01-15", tz="UTC"), "Смотрю")]},
-        history_by_user={1: [(1, pd.Timestamp("2026-01-15", tz="UTC"), "Смотрю")]},
+        history_by_pair={(1, 1): [(event_at, "Смотрю")]},
+        history_by_user={1: [(1, event_at, "Смотрю")]},
         pairs_by_user={1: {1}},
         anime_episodes={1: 12},
-        import_days={(1, pd.Timestamp("2026-01-15", tz="UTC").date())},
+        import_days={(1, event_at.date())},
     )
     bounds = {"A": (pd.Timestamp("2026-01-01", tz="UTC"), pd.Timestamp("2026-02-01", tz="UTC"))}
 

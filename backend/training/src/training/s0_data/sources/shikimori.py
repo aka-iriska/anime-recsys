@@ -177,6 +177,20 @@ def build_rates(users: set[str], anime_ids: set[str]) -> int:
     return count
 
 
+def check_event(row: dict[str, str], users: set[str], event_ids: set[str]) -> None:
+    """Проверяет идентификаторы события до фильтрации по каталогу.
+
+    :param row: Строка исходной истории.
+    :param users: Пользователи когорты.
+    :param event_ids: События, уже записанные в итоговую таблицу.
+    """
+    event_id = row["id"]
+    if not event_id or event_id in event_ids:
+        raise ValueError(f"Missing or repeated event ID: {event_id}")
+    if row["user_id"] not in users:
+        raise ValueError(f"Unknown user in history: {event_id}")
+
+
 def build_history(users: set[str], anime_ids: set[str]) -> tuple[int, int, set[str]]:
     """Строит user_anime_history.csv: объединяет истории двух групп пользователей.
 
@@ -199,11 +213,7 @@ def build_history(users: set[str], anime_ids: set[str]) -> tuple[int, int, set[s
     with out_handle:
         for source in sources:
             for row in rows(source):
-                event_id = row["id"]
-                if not event_id or event_id in event_ids:
-                    raise ValueError(f"Missing or repeated event ID: {event_id}")
-                if row["user_id"] not in users:
-                    raise ValueError(f"Unknown user in history: {event_id}")
+                check_event(row, users, event_ids)
 
                 # тайтл отсутствует в каталоге - пропускаем строку, а не падаем
                 if row["anime_id"] not in anime_ids:
@@ -211,6 +221,8 @@ def build_history(users: set[str], anime_ids: set[str]) -> tuple[int, int, set[s
                     skipped_anime_ids.add(row["anime_id"])
                     continue
 
+                # Сохраняем только события тайтлов из каталога.
+                event_id = row["id"]
                 event_ids.add(event_id)
                 table.writerow({
                     "event_id": event_id,

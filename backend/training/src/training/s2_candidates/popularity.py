@@ -22,7 +22,8 @@ def item_popularity(completed: pd.DataFrame) -> pd.Series:
     viewers = completed.groupby("anime_id")["user_id"].nunique()
 
     # log(1 + n): разница между 1 и 10 зрителями важнее, чем между 1000 и 1010
-    values = np.log1p(viewers.to_numpy())
+    counts = viewers.to_numpy()
+    values = np.log1p(counts)
     return pd.Series(values, index=viewers.index, name="popularity")
 
 
@@ -60,7 +61,9 @@ def make_popularity_ranker(scores: pd.Series) -> Ranker:
         """Сортирует кандидатов по популярности на обучающей выборке."""
         # Популярность каждого кандидата.
         # Аниме, которого нет в scores (никто из train его не досмотрел), получает 0 вместо пропуска.
-        values = scores.reindex(candidates).fillna(0).to_numpy()
+        aligned = scores.reindex(candidates)
+        filled = aligned.fillna(0)
+        values = filled.to_numpy()
 
         # по убыванию популярности, при равенстве - по anime_id
         return protocol.rank_by_values(candidates, values)

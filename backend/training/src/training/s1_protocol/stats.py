@@ -81,7 +81,8 @@ def paired_bootstrap_diff(
         raise ValueError("Models must be evaluated on the same users in the same order")
     diff = (values_a - values_b).to_numpy()
     low, high = bootstrap_ci(diff, **kwargs)
-    return float(diff.mean()), low, high
+    mean = diff.mean()
+    return float(mean), low, high
 
 
 def summarize(values: pd.Series) -> Estimate:
@@ -92,7 +93,9 @@ def summarize(values: pd.Series) -> Estimate:
     """
     array = np.asarray(values)
     low, high = bootstrap_ci(array)
-    return Estimate(mean=float(array.mean()), low=low, high=high)
+    mean = array.mean()
+    estimate = float(mean)
+    return Estimate(mean=estimate, low=low, high=high)
 
 
 def compare(values: pd.Series, reference: pd.Series) -> Comparison:

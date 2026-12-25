@@ -6,7 +6,8 @@ from serving.infrastructure.artifacts import RANKER_ARTIFACTS, RERANK_ARTIFACTS,
 
 # тесты API работают на настоящих артефактах: без export их пропускаем
 ARTIFACTS = [RETRIEVAL_ARTIFACTS / "retrieval.json", RANKER_ARTIFACTS / "ranker.cbm", RERANK_ARTIFACTS / "settings.json"]
-pytestmark = pytest.mark.skipif(not all(p.exists() for p in ARTIFACTS), reason="нет models/: uv run python -m training.main export")
+HAS_ARTIFACTS = all(path.exists() for path in ARTIFACTS)
+pytestmark = pytest.mark.skipif(not HAS_ARTIFACTS, reason="нет models/: uv run python -m training.main export")
 
 HISTORY = [1, 205, 30, 47, 43]  # Cowboy Bebop, Samurai Champloo, Evangelion, Akira, Ghost in the Shell
 
@@ -142,7 +143,9 @@ def test_low_score_only_gives_popular_feed(client):
 
 def test_import_list(client, monkeypatch):
     """Импорт по нику: название из Shikimori для аниме вне каталога, избранное отмечено."""
-    rates = [shikimori.ImportedRate(1, "Ковбой Бибоп", "completed", 10), shikimori.ImportedRate(999999999, "Нет в каталоге", "planned", 0)]
+    known = shikimori.ImportedRate(1, "Ковбой Бибоп", "completed", 10)
+    unknown = shikimori.ImportedRate(999999999, "Нет в каталоге", "planned", 0)
+    rates = [known, unknown]
     monkeypatch.setattr(shikimori, "user_rates", lambda nickname, settings: rates)
     monkeypatch.setattr(shikimori, "favourite_anime", lambda nickname, settings: {1})
     body = client.get("/shikimori/someone/list").json()
@@ -159,4 +162,22 @@ def test_import_unknown_user(client, monkeypatch):
         raise shikimori.UserNotFound(nickname)
 
     monkeypatch.setattr(shikimori, "user_rates", missing)
-    assert client.get("/shikimori/nobody/list").status_code == 404
+    response = client.get("/shikimori/nobody/list")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "На Shikimori нет открытого списка у «nobody»"
+
+
+def test_import_favourites_unavailable(client, monkeypatch):
+    """Сбой загрузки избранного возвращает 502 даже при доступном списке."""
+
+    def unavailable(nickname, settings):
+        """Имитирует недоступность избранного на Shikimori."""
+        raise shikimori.ShikimoriUnavailable("HTTP 503")
+
+    # Первый запрос проходит, второй завершается ошибкой.
+    monkeypatch.setattr(shikimori, "user_rates", lambda nickname, settings: [])
+    monkeypatch.setattr(shikimori, "favourite_anime", unavailable)
+
+    response = client.get("/shikimori/someone/list")
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Shikimori не ответил: HTTP 503"

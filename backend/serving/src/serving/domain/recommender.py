@@ -54,6 +54,18 @@ class Feed:
     history_used: int
 
 
+def index_links(links: pd.DataFrame) -> dict[int, list[tuple[int, str]]]:
+    """Группирует связи с историей по кандидату, сохраняя порядок источников."""
+    links_to = {}
+    for row in links.itertuples(index=False):
+        anime_id = int(row.anime_id)
+        source = int(row.source)
+        kind = str(row.link)
+        sources = links_to.setdefault(anime_id, [])
+        sources.append((source, kind))
+    return links_to
+
+
 class Recommender:
     """Лента по истории пользователя из готовых артефактов, без обучения.
 
@@ -88,17 +100,19 @@ class Recommender:
         self.rules = rules
 
         # связи «кандидат ← аниме истории» для причин: anime_id → [(source, link), ...]
-        self.links_to = {}
-        for row in ranker.links.itertuples(index=False):
-            self.links_to.setdefault(int(row.anime_id), []).append((int(row.source), str(row.link)))
-
+        self.links_to = index_links(ranker.links)
         self.directory = AnimeDirectory(anime, rules.popularity)
         self.manifests = manifests or {}
 
         # сила понижения за близость к негативам; меняется только для сравнения вариантов
         self.negative_weight = FEEDBACK.negative_weight
-        logger.debug("retrieval: %s; CatBoost: %d признаков; правила: %s", retrieval.name, len(ranker.columns),
-                     rules.settings)
+        feature_count = len(ranker.columns)
+        logger.debug(
+            "retrieval: %s; CatBoost: %d признаков; правила: %s",
+            retrieval.name,
+            feature_count,
+            rules.settings,
+        )
 
     def catalog_history(self, history: Iterable[int]) -> list[int]:
         """Аниме истории, которые есть в каталоге, без повторов и в исходном порядке.
@@ -162,7 +176,8 @@ class Recommender:
         """
         # популярность и признаки аниме: одинаковы для всех пользователей
         popularity = self.ranker.popularity.reindex(candidates["anime_id"]).fillna(0.0)
-        data = candidates.assign(popularity=popularity.to_numpy())
+        values = popularity.to_numpy()
+        data = candidates.assign(popularity=values)
         data = data.merge(self.ranker.item_features, left_on="anime_id", right_index=True, how="left")
 
         # признаки пары по истории и избранному из запроса
@@ -197,20 +212,23 @@ class Recommender:
         """
         history_set = set(history_ids)
         templates = {"sequel": "Продолжение «{}»", "related": "Связано с «{}»", "franchise": "Из франшизы «{}»"}
-        own_links = self.links_to.get(int(anime_id), [])
+        anime_id = int(anime_id)
+        own_links = self.links_to.get(anime_id, [])
 
         # связи с историей по силе: продолжение, прямая связь, франшиза
         for link, template in templates.items():
             for source, kind in own_links:
                 if kind == link and source in history_set:
-                    return template.format(self.title(source)), source
+                    title = self.title(source)
+                    return template.format(title), source
 
         # иначе - самое близкое аниме истории по retrieval
         columns = [self.column_of[a] for a in history_ids]
-        candidate = self.column_of[int(anime_id)]
+        candidate = self.column_of[anime_id]
         position = self.retrieval.closest_source(columns, candidate)
         closest = history_ids[position]
-        return f"Похоже на «{self.title(closest)}»", closest
+        title = self.title(closest)
+        return f"Похоже на «{title}»", closest
 
     def title(self, anime_id: int) -> str:
         """Название аниме для текста причины.
@@ -233,7 +251,7 @@ class Recommender:
         """
         negative_ids = self.catalog_history(negatives)
         if not negative_ids or self.negative_weight == 0:
-            return np.zeros(len(anime_ids))
+            return np.zeros(anime_ids.size)
 
         # косинус каждого кандидата с каждым негативом
         candidate_columns = [self.column_of[int(a)] for a in anime_ids]
@@ -256,15 +274,16 @@ class Recommender:
         :returns: Понижение формы (len(anime_ids),) в единицах стандартного отклонения.
         """
         settings = self.rules.settings
-        penalty = np.zeros(len(anime_ids))
+        penalty = np.zeros(anime_ids.size)
         if settings.stale_sequel_weight == 0:
             return penalty
         history = set(history_ids)
 
-        for i, anime_id in enumerate(anime_ids.tolist()):
+        ids = anime_ids.tolist()
+        for i, anime_id in enumerate(ids):
             # только продолжения досмотренного
-            watched_prequels = self.rules.prequels.get(anime_id, set()) & history
-            if not watched_prequels:
+            prequels = self.rules.prequels.get(anime_id)
+            if not prequels or prequels.isdisjoint(history):
                 continue
 
             # давно вышло, а в списке его нет
@@ -285,6 +304,38 @@ class Recommender:
                          max_per_franchise=settings.max_per_franchise, popularity_weight=popularity_weight,
                          theme_of=self.rules.theme_of, max_per_theme=settings.max_per_theme)
 
+    def candidate_popularity(self, anime_ids: np.ndarray) -> np.ndarray:
+        """Возвращает популярность в порядке кандидатов, заполняя пропуски нулями."""
+        aligned = self.rules.popularity.reindex(anime_ids)
+        values = aligned.fillna(0.0)
+        return values.to_numpy()
+
+    def feed_items(self, feed_ids: np.ndarray, candidates: Candidates, history_ids: list[int]) -> list[FeedItem]:
+        """Собирает карточки с исходными баллами и причинами в порядке показа.
+
+        :param feed_ids: Идентификаторы после применения правил.
+        :param candidates: Кандидаты до применения правил.
+        :param history_ids: История в каталоге, пустая для ленты по популярности.
+        :returns: Позиции ленты с объяснениями.
+        """
+        # После перестановки балл находим по идентификатору тайтла.
+        ids = candidates.anime_ids.tolist()
+        scores = candidates.scores.tolist()
+        pairs_by_id = zip(ids, scores, strict=True)
+        score_of = dict(pairs_by_id)
+
+        # Для персональной ленты связываем рекомендацию с тайтлом из истории.
+        items = []
+        for anime_id in feed_ids.tolist():
+            card = self.directory.card(anime_id)
+            score = score_of[anime_id]
+            reason, source = "Популярно у зрителей", None
+            if history_ids:
+                reason, source = self.explain(anime_id, history_ids)
+            item = FeedItem(card=card, score=score, reason=reason, reason_anime_id=source)
+            items.append(item)
+        return items
+
     def popular_feed(self, banned: set[int], k: int, completed: Iterable[int] = (),
                      negatives: Iterable[int] = ()) -> Feed:
         """Лента по популярности с правилами ленты: без продолжений к недосмотренному, одна франшиза - раз.
@@ -298,9 +349,11 @@ class Recommender:
         :param negatives: anime_id негативов: похожее на них понижается.
         :returns: Feed со strategy = POPULAR.
         """
-        allowed = ~np.isin(self.item_ids, list(banned))
+        # Исключаем знакомые и уже показанные тайтлы.
+        excluded = list(banned)
+        allowed = ~np.isin(self.item_ids, excluded)
         anime_ids = self.item_ids[allowed]
-        popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()
+        popularity = self.candidate_popularity(anime_ids)
         completed_ids = {int(a) for a in completed}
         penalty = self.negative_penalty(anime_ids, negatives)
 
@@ -308,12 +361,8 @@ class Recommender:
         candidates = Candidates(anime_ids, popularity, popularity, penalty)
         rules = self.feed_rules(popularity_weight=0.0)
         feed_ids = rerank(candidates, completed_ids, rules, k=k)
-        score_of = dict(zip(anime_ids.tolist(), popularity.tolist()))
-        items = []
-        for anime_id in feed_ids:
-            card = self.directory.card(anime_id)
-            item = FeedItem(card=card, score=score_of[int(anime_id)], reason="Популярно у зрителей", reason_anime_id=None)
-            items.append(item)
+
+        items = self.feed_items(feed_ids, candidates, history_ids=[])
         return Feed(items=items, strategy=POPULAR, history_used=0)
 
     def feed(self, history: Iterable[int], exclude: Iterable[int] = (), favourites: Iterable[int] = (),
@@ -335,39 +384,41 @@ class Recommender:
         :param shown: anime_id, уже показанные на прошлых страницах ленты.
         :returns: Feed: позиции по порядку показа с причинами.
         """
+        # Нормализуем историю и исключения до выбора стратегии.
         k = k or self.rules.settings.feed_length
         history = [int(a) for a in history]
         negatives = [int(a) for a in negatives]
         shown = [int(a) for a in shown]
         history_ids = self.catalog_history(history)
-        banned = set(history) | set(negatives) | set(shown) | {int(a) for a in exclude}
-        logger.debug("история: %d аниме, из каталога %d, негативов %d, нельзя показывать %d",
-                     len(history), len(history_ids), len(negatives), len(banned))
+        excluded = {int(a) for a in exclude}
+        banned = excluded.union(history, negatives, shown)
+        history_size = len(history_ids)
+        logger.debug(
+            "история: %d аниме, из каталога %d, негативов %d, нельзя показывать %d",
+            len(history), history_size, len(negatives), len(banned),
+        )
+
+        # Без позитивов в каталоге показываем популярную ленту.
         if not history_ids:
             return self.popular_feed(banned, k, negatives=negatives)
 
         # 1. retrieval: кандидаты EASE
-        candidates = self.retrieve(history_ids, banned, below_mean)
+        retrieved = self.retrieve(history_ids, banned, below_mean)
 
         # 2. ranking: признаки и балл CatBoost
-        data = self.features(candidates, history_ids, favourites)
+        data = self.features(retrieved, history_ids, favourites)
         scores = self.rank(data)
 
         # 3. правила ленты поверх порядка CatBoost
         anime_ids = data["anime_id"].to_numpy()
-        popularity = self.rules.popularity.reindex(anime_ids).fillna(0.0).to_numpy()
+        popularity = self.candidate_popularity(anime_ids)
         penalty = self.negative_penalty(anime_ids, negatives)
         penalty = penalty + self.sequel_penalty(anime_ids, history_ids)
         candidates = Candidates(anime_ids, scores, popularity, penalty)
         rules = self.feed_rules(popularity_weight=self.rules.settings.popularity_weight)
-        feed_ids = rerank(candidates, set(history_ids), rules, k=k)
+        completed = set(history_ids)
+        feed_ids = rerank(candidates, completed, rules, k=k)
 
-        # позиции ленты с причинами
-        score_of = dict(zip(anime_ids.tolist(), scores.tolist()))
-        items = []
-        for anime_id in feed_ids:
-            card = self.directory.card(anime_id)
-            reason, source = self.explain(anime_id, history_ids)
-            item = FeedItem(card=card, score=score_of[int(anime_id)], reason=reason, reason_anime_id=source)
-            items.append(item)
-        return Feed(items=items, strategy=PERSONAL, history_used=len(history_ids))
+        # Возвращаем позиции с объяснениями в порядке показа.
+        items = self.feed_items(feed_ids, candidates, history_ids)
+        return Feed(items=items, strategy=PERSONAL, history_used=history_size)
