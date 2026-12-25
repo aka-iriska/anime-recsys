@@ -186,7 +186,13 @@ def compare_weights() -> None:
         # Отталкивание меняет только запрос, поэтому переобучение не требуется.
         for penalty in (0.0, EASE.negative_weight):
             metrics = evaluate(history, targets, items, None, weights, mode, penalty)
-            row = dict(mode=mode, alpha=EASE.alpha, penalty=penalty, reg=regularization, **metrics)
+            row = {
+                "mode": mode,
+                "alpha": EASE.alpha,
+                "penalty": penalty,
+                "reg": regularization,
+                **metrics,
+            }
             print(row, flush=True)
             results.append(row)
         del weights, gram

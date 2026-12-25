@@ -4,6 +4,7 @@ import pytest
 
 from training.s1_protocol.metrics import graded_ndcg_at_k
 from training.s2_candidates import ease
+from training.s2_candidates.config import EASE
 from training.s3_ranker.timeline.temporal_groups import (
     label_candidates,
     retrieve,
@@ -44,6 +45,7 @@ def test_window_candidates_keep_catalog_order(monkeypatch):
     # Подменяем обучение и проверяем координаты матрицы на входе модели.
     def fixed_weights(gram, regularization):
         """Возвращает фиксированные веса для отсортированного каталога."""
+        assert regularization == EASE.regularization
         assert gram.diagonal().tolist() == [0, 1, 1]
         weights = np.zeros((3, 3))
         weights[2, 1] = 0.5

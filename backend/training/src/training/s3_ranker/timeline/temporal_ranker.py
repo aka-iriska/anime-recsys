@@ -83,8 +83,12 @@ def window_features(name, enrich=None):
 def predict_order(train, valid, columns, loss):
     """Обучает на A без ранней остановки и возвращает ключ сортировки для B."""
     pool = model.make_pool(train, columns, partial=True)
-    params = dict(iterations=TEMPORAL_ITERATIONS, loss_function=loss, thread_count=4,
-                  eval_metric="NDCG:top=10;type=Exp;denominator=LogPosition")
+    params = {
+        "iterations": TEMPORAL_ITERATIONS,
+        "loss_function": loss,
+        "thread_count": 4,
+        "eval_metric": "NDCG:top=10;type=Exp;denominator=LogPosition",
+    }
     ranker = model.train_ranker(pool, params)
     return -ranker.predict(valid[columns])
 

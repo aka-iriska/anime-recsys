@@ -18,8 +18,8 @@ def feed(k: int = 3, completed: set[int] | None = None, penalty: np.ndarray | No
     rules = FeedRules(franchise_of=FRANCHISE, **params)
     candidates = Candidates(ANIME, scores, popularity, penalty)
     history = completed or set()
-    feed = rerank(candidates, history, rules, k=k)
-    return feed.tolist()
+    ranked = rerank(candidates, history, rules, k=k)
+    return ranked.tolist()
 
 
 def test_without_rules_keeps_ranking_order():

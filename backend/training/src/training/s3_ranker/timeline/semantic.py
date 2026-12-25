@@ -14,6 +14,31 @@ FEATURES = ["positive_max", "negative_max", "recent_cosine"]
 BASE = temporal_ranker.FULL + franchise.FEATURES + recency.RECENCY
 
 
+def matching_positions(
+    items: np.ndarray,
+    texts: pd.Series,
+    cached_ids: pd.Index,
+    cached_texts: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Находит пары позиций с одинаковыми ID и непустыми описаниями.
+
+    :param items: ID текущего каталога.
+    :param texts: Описания в порядке текущего каталога.
+    :param cached_ids: Индекс тайтлов в кеше.
+    :param cached_texts: Описания при построении кеша.
+    :returns: Соответствующие позиции в текущем каталоге и в кеше.
+    """
+    # Исключаем отсутствующие ID до индексации, иначе -1 укажет на последнюю строку.
+    positions = cached_ids.get_indexer(items)
+    descriptions = texts.to_numpy()
+    known = np.flatnonzero((positions >= 0) & (descriptions != ""))
+
+    # Переиспользуем только неизменившиеся описания.
+    previous = positions[known]
+    unchanged = cached_texts[previous] == descriptions[known]
+    return known[unchanged], previous[unchanged]
+
+
 def aligned_vectors(items: np.ndarray) -> pd.DataFrame:
     """Подбирает векторы по ID и тексту независимо от состава каталога B.
 
@@ -27,12 +52,18 @@ def aligned_vectors(items: np.ndarray) -> pd.DataFrame:
     missing = texts.ne("").to_numpy(copy=True)
     if path.exists():
         with np.load(path, allow_pickle=False) as cache:
-            if cache["revision"].item() != SBERT_REVISION:
+            if not np.array_equal(cache["revision"], SBERT_REVISION):
                 raise ValueError("Обновите кеш командой python -m training.main sbert")
-            positions = pd.Index(cache["items"]).get_indexer(items)
-            same = (positions >= 0) & (cache["texts"][positions] == texts.to_numpy())
-            vectors[same] = cache["vectors"][positions[same]]
-            missing[same] = False
+
+            cached_ids = pd.Index(cache["items"])
+            cached_texts = np.asarray(cache["texts"])
+            reuse, previous = matching_positions(items, texts, cached_ids, cached_texts)
+
+            # Переносим совпавшие векторы в порядок текущего каталога.
+            if reuse.size:
+                cached_vectors = np.asarray(cache["vectors"])
+                vectors[reuse] = cached_vectors[previous]
+                missing[reuse] = False
 
     # Досчитываем только отсутствующие или изменившиеся описания.
     if missing.any():

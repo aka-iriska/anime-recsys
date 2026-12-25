@@ -78,3 +78,15 @@ def test_align_by_id_and_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     aligned = semantic.aligned_vectors(items)
     assert aligned.index.tolist() == [1, 2, 3]
     assert aligned.sum(axis=1).tolist() == [1, 384, 0]
+
+
+def test_empty_cache_has_no_matches() -> None:
+    """Для пустого кеша ни один тайтл не должен обращаться к позиции -1."""
+    items = np.array([1, 2])
+    texts = pd.Series(["описание", ""])
+    cached_ids = pd.Index([], dtype=int)
+    cached_texts = np.array([], dtype=str)
+
+    current, previous = semantic.matching_positions(items, texts, cached_ids, cached_texts)
+    assert current.size == 0
+    assert previous.size == 0

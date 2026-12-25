@@ -110,7 +110,8 @@ def catalog_vectors(items: np.ndarray, folder: Path) -> np.ndarray:
         with np.load(path, allow_pickle=False) as saved:
             same_items = np.array_equal(saved["items"], items)
             same_texts = np.array_equal(saved["texts"], strings)
-            if same_items and same_texts and saved["revision"].item() == SBERT_REVISION:
+            same_revision = np.array_equal(saved["revision"], SBERT_REVISION)
+            if same_items and same_texts and same_revision:
                 return saved["vectors"]
 
     # Публикуем файл только после полного расчёта.

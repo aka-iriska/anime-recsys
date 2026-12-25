@@ -127,7 +127,8 @@ def audit_ratings(blocks: Iterator[pd.DataFrame], mapping: pd.DataFrame) -> dict
     require(users > 0, "Выгрузка оценок пуста")
     rows = histogram.sum()
     counts = histogram.tolist()
-    rating_counts = {score: count for score, count in enumerate(counts)}
+    by_score = enumerate(counts)
+    rating_counts = dict(by_score)
     return {
         "rows": int(rows),
         "users": int(users),

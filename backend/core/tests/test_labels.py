@@ -40,7 +40,7 @@ def test_last_entry_wins():
     signals = split_entries(entries)
     assert signals.positives == [2]
     assert signals.negatives == [1]
-    assert signals.favourites == []
+    assert not signals.favourites
 
 
 def test_masks_match_entry_rules():

@@ -76,6 +76,11 @@ def training_rows(rows):
     return rows[best > 0].sort_values(["user_id", "retrieval_rank"])
 
 
+def ideal_order(ranked: list[int], relevant: dict[int, int]) -> list[int]:
+    """Сортирует только найденных кандидатов по меткам текущего пользователя."""
+    return sorted(ranked, key=lambda item: relevant.get(item, 0), reverse=True)
+
+
 def score_groups(rows, targets, order="retrieval_rank"):
     """Считает NDCG@10 и потолок при идеальной перестановке сотни кандидатов."""
     # Внутри группы сохраняем исходный порядок при равенстве баллов.
@@ -89,7 +94,7 @@ def score_groups(rows, targets, order="retrieval_rank"):
         pairs = zip(answers.anime_id, answers.r, strict=True)
         relevant = dict(pairs)
         ranked = lists.get(user, [])
-        ideal_pool = sorted(ranked, key=lambda item: relevant.get(item, 0), reverse=True)
+        ideal_pool = ideal_order(ranked, relevant)
         actual = metrics.graded_ndcg_at_k(ranked, relevant, 10)
         ceiling = metrics.graded_ndcg_at_k(ideal_pool, relevant, 10)
         scores.append({"user_id": user, "ndcg@10": actual, "ceiling@10": ceiling})
