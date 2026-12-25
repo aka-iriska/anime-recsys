@@ -67,10 +67,11 @@ def user_blocks(path: Path, size: int = CHUNK_SIZE) -> Iterator[pd.DataFrame]:
                 for index, rows in chunk.groupby(buckets, sort=False):
                     target = root / str(index)
                     with target.open("ab") as stream:
-                        rows.to_numpy().tofile(stream)
+                        matrix = np.ascontiguousarray(rows)
+                        matrix.tofile(stream)
 
         # Читаем по одной части, сохраняя исходный порядок столбцов.
-        for target in root.iterdir():
+        for target in sorted(root.iterdir()):
             values = np.fromfile(target, dtype="int64")
             matrix = values.reshape(-1, len(columns))
             yield pd.DataFrame(matrix, columns=columns)
@@ -147,4 +148,73 @@ def run() -> None:
     mapping.to_csv(output / "catalog_mapping.csv", index=False)
     summary = json.dumps(report, indent=2)
     (output / "audit.json").write_text(summary, encoding="utf-8")
+    print(summary)
+
+
+def split_pairs(block: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Отделяет пары с несколькими разными явными оценками.
+
+    :param block: Все строки одной части из user_blocks.
+    :returns: Однозначные пары и все различные явные оценки спорных пар.
+    """
+    # При наличии явной оценки пропуск не влияет на выбор.
+    keys = ["userID", "animeID"]
+    distinct = block.drop_duplicates()
+    explicit = distinct.rating.gt(0)
+    has_score = explicit.groupby([distinct.userID, distinct.animeID], sort=False).transform("any")
+    candidates = distinct.loc[explicit | ~has_score]
+
+    # Без дат нельзя определить, какая из разных оценок была последней.
+    conflict = candidates.duplicated(keys, keep=False)
+    return candidates.loc[~conflict], candidates.loc[conflict]
+
+
+def save_part(path: Path, rows: pd.DataFrame) -> None:
+    """Сохраняет три именованных массива одинаковой длины.
+
+    :param path: Путь к части NPZ.
+    :param rows: Оценки с исходными внешними идентификаторами.
+    """
+    # Идентификаторы сохраняем без сужения, для шкалы 0-10 достаточно байта.
+    ratings = rows.rating.to_numpy(dtype=np.uint8)
+    np.savez(path, userID=rows.userID, animeID=rows.animeID, rating=ratings)
+
+
+def deduplicate() -> None:
+    """Готовит отдельную версию внешних оценок без повторов пар."""
+    # Используем только проверенный в E29 снимок с известной шкалой.
+    source = config.RAW / f"mramazan_{REVISION[:7]}" / "ratings.csv"
+    checksum = sha256(source)
+    require(checksum == CHECKSUMS["ratings.csv"], "Изменился ratings.csv")
+
+    # Отчёт появляется только после успешной записи всех частей.
+    output = config.PROCESSED / "mramazan_pairs_v1"
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = output / "summary.json"
+    manifest.unlink(missing_ok=True)
+    rows = kept = missing = conflicts = 0
+    for index, block in enumerate(user_blocks(source)):
+        # Спорные оценки оставляем для отдельного анализа.
+        clean, disputed = split_pairs(block)
+        save_part(output / f"pairs_{index:02}.npz", clean)
+        save_part(output / f"conflicts_{index:02}.npz", disputed)
+
+        # Считаем спорные пары один раз независимо от числа оценок.
+        rows += len(block)
+        kept += len(clean)
+        missing += int(clean.rating.eq(0).sum())
+        unique = disputed.drop_duplicates(["userID", "animeID"])
+        conflicts += len(unique)
+
+    # Считаем повторы сверх первой строки каждой пары для сверки с аудитом.
+    report = {
+        "revision": REVISION,
+        "rows": rows,
+        "duplicate_rows": rows - kept - conflicts,
+        "kept_pairs": kept,
+        "unrated_pairs": missing,
+        "conflict_pairs": conflicts,
+    }
+    summary = json.dumps(report, indent=2)
+    manifest.write_text(summary, encoding="utf-8")
     print(summary)

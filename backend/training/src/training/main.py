@@ -50,6 +50,7 @@ MODES = {
     "semantic": semantic.run,
     "collection": cohort.run,
     "external-audit": mramazan.run,
+    "external-dedup": mramazan.deduplicate,
     "freeze": expansion.run,
     "content": content.run,
     "sbert": content.run_sbert,

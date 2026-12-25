@@ -62,3 +62,18 @@ def test_unsorted_chunks(tmp_path: Path) -> None:
     counts = mramazan.audit_ratings(blocks, mapping)
     assert counts["users"] == counts["matched_users"] == 2
     assert counts["duplicate_rows"] == 1
+
+
+def test_split_pairs() -> None:
+    """Результат разрешения повторов не зависит от порядка входных строк."""
+    block = pd.DataFrame({
+        "userID": [1, 1, 1, 1, 1, 2, 2, 2, 2],
+        "animeID": [5, 5, 5, 6, 6, 5, 5, 5, 5],
+        "rating": [0, 8, 8, 0, 0, 6, 9, 0, 9],
+    })
+
+    # У второго пользователя обе явные оценки остаются в отдельной таблице.
+    for rows in (block, block.iloc[::-1]):
+        clean, disputed = mramazan.split_pairs(rows)
+        assert sorted(clean.values.tolist()) == [[1, 5, 8], [1, 6, 0]]
+        assert sorted(disputed.values.tolist()) == [[2, 5, 6], [2, 5, 9]]
