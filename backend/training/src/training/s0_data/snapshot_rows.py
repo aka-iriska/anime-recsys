@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from training.s0_data import cohort
-from training.s0_data.sources.shikimori import access, writer
+from training.s0_data.sources.shikimori import USER_FIELDS, access, writer
 
 OUTPUTS = {"rates": "user_anime_rates.csv", "history": "user_anime_history.csv", "favourites": "user_favourites.csv"}
 RENAMES = {
@@ -34,11 +34,8 @@ def users_from_export(raw: Path, expected: set[str]) -> dict:
 
 
 def write_users(path: Path, original: dict, added: dict) -> None:
-    """Сохраняет доступность списков без переноса старого деления на когорты."""
-    fields = ["user_id"]
-    for kind in OUTPUTS:
-        fields.extend([f"{kind}_access", f"{kind}_http_status"])
-
+    """Сохраняет ID и доступность данных по общей схеме Shikimori."""
+    fields = list(USER_FIELDS)
     handle, table = writer(path, fields)
     with handle:
         for user in (*original.values(), *added.values()):

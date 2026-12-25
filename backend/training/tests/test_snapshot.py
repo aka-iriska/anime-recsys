@@ -19,8 +19,8 @@ def make_sources(tmp_path_factory):
     raw = tmp_path / "raw"
     base.mkdir()
     raw.mkdir()
-    fields = "user_id,cohort,rates_access,rates_http_status,history_access,history_http_status,favourites_access,favourites_http_status"
-    save(base / "users.csv", fields + "\n1,original,available,200,available,200,available,200\n")
+    fields = "user_id,rates_access,rates_http_status,history_access,history_http_status,favourites_access,favourites_http_status"
+    save(base / "users.csv", fields + "\n1,available,200,available,200,available,200\n")
     for name in snapshot.CATALOG:
         save(base / name, "anime_id\n10\n")
     for kind, name in snapshot_rows.OUTPUTS.items():
@@ -64,10 +64,14 @@ def test_reproducible_snapshot(sources):
     events = list(rows(output / "user_anime_history.csv"))
     assert [event["event_id"] for event in events] == ["7", "8"]
     users = list(rows(output / "users.csv"))
+    assert list(users[0]) == [
+        "user_id", "rates_access", "rates_http_status", "history_access",
+        "history_http_status", "favourites_access", "favourites_http_status",
+    ]
     assert users[1]["favourites_access"] == "unavailable"
     rates = list(rows(output / "user_anime_rates.csv"))
     assert rates[0]["score"] == "0" and rates[0]["episodes"] == "3"
-    assert "cohort" not in rates[0]
+    assert list(rates[0]) == snapshot_rows.FIELDS["rates"]
     with pytest.raises(FileExistsError):
         snapshot.build(base, raw, output, (1, 1))
 

@@ -4,14 +4,14 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <UserObject label="" mermaidData="{&#xa;  &quot;data&quot;: &quot;erDiagram\n    users ||--o{ user_anime_rates : \&quot;ведёт список\&quot;\n    users ||--o{ user_anime_history : \&quot;совершает события\&quot;\n    users ||--o{ user_favourites : \&quot;добавляет в избранное\&quot;\n    anime ||--o{ user_anime_rates : \&quot;оценивается\&quot;\n    anime ||--o{ user_anime_history : \&quot;затрагивается\&quot;\n    anime ||--o{ anime_genres : \&quot;\&quot;\n    genres ||--o{ anime_genres : \&quot;\&quot;\n    anime ||--o{ anime_studios : \&quot;\&quot;\n    studios ||--o{ anime_studios : \&quot;\&quot;\n    anime ||--o{ anime_relations : \&quot;источник связи\&quot;\n    anime ||--o{ anime_chronology : \&quot;seed и элемент\&quot;\n\n    users {\n        int user_id PK\n        string cohort \&quot;original | expanded\&quot;\n        string rates_access\n        int rates_http_status\n        string history_access\n        int history_http_status\n        string favourites_access\n        int favourites_http_status\n    }\n    anime {\n        int anime_id PK\n        int mal_id\n        string name\n        string russian\n        string english\n        string japanese\n        string synonyms\n        string description\n        float score \&quot;текущая оценка сайта\&quot;\n        string rating\n        string kind\n        string origin\n        string status\n        int episodes\n        int episodes_aired\n        int duration\n        string season\n        date aired_on\n        date released_on\n        string franchise\n    }\n    user_anime_rates {\n        int rate_id PK\n        int user_id FK\n        int anime_id FK \&quot;уникальна пара user_id+anime_id\&quot;\n        string target_type \&quot;всегда Anime\&quot;\n        int score \&quot;0 = нет оценки\&quot;\n        string status\n        int rewatches\n        int episodes\n        int volumes\n        int chapters\n        string text\n        string text_html\n        datetime created_at\n        datetime updated_at\n    }\n    user_anime_history {\n        int event_id PK\n        int user_id FK\n        int anime_id FK\n        datetime event_at\n        string description \&quot;тип события\&quot;\n    }\n    user_favourites {\n        int user_id FK\n        string category \&quot;PK вместе с target_id\&quot;\n        int target_id \&quot;аниме только при category=animes\&quot;\n        int position\n    }\n    genres {\n        int genre_id PK\n        string name\n        string russian\n        string kind\n        string entryType\n    }\n    anime_genres {\n        int anime_id FK\n        int genre_id FK\n    }\n    studios {\n        int studio_id PK\n        string studio_name\n    }\n    anime_studios {\n        int anime_id FK\n        int studio_id FK\n    }\n    anime_relations {\n        int anime_id FK\n        string target_type \&quot;Anime | Manga\&quot;\n        int target_id \&quot;не FK: может быть вне каталога или мангой\&quot;\n        string relation_kind\n    }\n    anime_chronology {\n        int seed_anime_id FK\n        int position\n        int anime_id \&quot;FK, но 1764 строки вне каталога\&quot;\n    }&quot;,&#xa;  &quot;config&quot;: null&#xa;}" id="ukfPufQZZeFNB0KgOa1H-1">
+        <UserObject label="" mermaidData="{&#xa;  &quot;data&quot;: &quot;erDiagram\n    users ||--o{ user_anime_rates : \&quot;ведёт список\&quot;\n    users ||--o{ user_anime_history : \&quot;совершает события\&quot;\n    users ||--o{ user_favourites : \&quot;добавляет в избранное\&quot;\n    anime ||--o{ user_anime_rates : \&quot;оценивается\&quot;\n    anime ||--o{ user_anime_history : \&quot;затрагивается\&quot;\n    anime ||--o{ anime_genres : \&quot;\&quot;\n    genres ||--o{ anime_genres : \&quot;\&quot;\n    anime ||--o{ anime_studios : \&quot;\&quot;\n    studios ||--o{ anime_studios : \&quot;\&quot;\n    anime ||--o{ anime_relations : \&quot;источник связи\&quot;\n    anime ||--o{ anime_chronology : \&quot;seed и элемент\&quot;\n\n    users {\n        int user_id PK\n        string rates_access\n        int rates_http_status\n        string history_access\n        int history_http_status\n        string favourites_access\n        int favourites_http_status\n    }\n    anime {\n        int anime_id PK\n        int mal_id\n        string name\n        string russian\n        string english\n        string japanese\n        string synonyms\n        string description\n        float score \&quot;текущая оценка сайта\&quot;\n        string rating\n        string kind\n        string origin\n        string status\n        int episodes\n        int episodes_aired\n        int duration\n        string season\n        date aired_on\n        date released_on\n        string franchise\n    }\n    user_anime_rates {\n        int rate_id PK\n        int user_id FK\n        int anime_id FK \&quot;уникальна пара user_id+anime_id\&quot;\n        string target_type \&quot;всегда Anime\&quot;\n        int score \&quot;0 = нет оценки\&quot;\n        string status\n        int rewatches\n        int episodes\n        int volumes\n        int chapters\n        string text\n        string text_html\n        datetime created_at\n        datetime updated_at\n    }\n    user_anime_history {\n        int event_id PK\n        int user_id FK\n        int anime_id FK\n        datetime event_at\n        string description \&quot;тип события\&quot;\n    }\n    user_favourites {\n        int user_id FK\n        string category \&quot;PK вместе с target_id\&quot;\n        int target_id \&quot;аниме только при category=animes\&quot;\n        int position\n    }\n    genres {\n        int genre_id PK\n        string name\n        string russian\n        string kind\n        string entryType\n    }\n    anime_genres {\n        int anime_id FK\n        int genre_id FK\n    }\n    studios {\n        int studio_id PK\n        string studio_name\n    }\n    anime_studios {\n        int anime_id FK\n        int studio_id FK\n    }\n    anime_relations {\n        int anime_id FK\n        string target_type \&quot;Anime | Manga\&quot;\n        int target_id \&quot;не FK: может быть вне каталога или мангой\&quot;\n        string relation_kind\n    }\n    anime_chronology {\n        int seed_anime_id FK\n        int position\n        int anime_id \&quot;FK, но 1764 строки вне каталога\&quot;\n    }&quot;,&#xa;  &quot;config&quot;: null&#xa;}" id="ukfPufQZZeFNB0KgOa1H-1">
           <mxCell connectable="0" parent="1" style="group;transparentBounds=1;editIcon=1;lockedGroup=0;groupPadding=10;" vertex="1">
             <mxGeometry as="geometry" />
           </mxCell>
         </UserObject>
         <UserObject label="users" mermaidId="n:users" mermaidBaseStyle="shape=table;startSize=43;container=1;collapsible=0;childLayout=tableLayout;fixedRows=1;rowLines=1;fontSize=16;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;strokeWidth=1;align=center;resizeLast=1;html=1;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);" mermaidBaseValue="users" id="ukfPufQZZeFNB0KgOa1H-2">
           <mxCell parent="ukfPufQZZeFNB0KgOa1H-1" style="shape=table;startSize=43;container=1;collapsible=0;childLayout=tableLayout;fixedRows=1;rowLines=1;fontSize=16;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;strokeWidth=1;align=center;resizeLast=1;html=1;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);" vertex="1">
-            <mxGeometry height="387" width="461" x="-600" y="-280" as="geometry" />
+            <mxGeometry height="344" width="461" x="-600" y="-280" as="geometry" />
           </mxCell>
         </UserObject>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-3" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#ffffff,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
@@ -37,31 +37,8 @@
             <mxRectangle height="43" width="166" as="alternateBounds" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="ukfPufQZZeFNB0KgOa1H-8" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#F1F1FF,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="86" as="geometry" />
-        </mxCell>
-        <mxCell id="ukfPufQZZeFNB0KgOa1H-9" parent="ukfPufQZZeFNB0KgOa1H-8" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="string" vertex="1">
-          <mxGeometry height="43" width="65" as="geometry">
-            <mxRectangle height="43" width="65" as="alternateBounds" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="ukfPufQZZeFNB0KgOa1H-10" parent="ukfPufQZZeFNB0KgOa1H-8" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="cohort" vertex="1">
-          <mxGeometry height="43" width="187" x="65" as="geometry">
-            <mxRectangle height="43" width="187" as="alternateBounds" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="ukfPufQZZeFNB0KgOa1H-11" parent="ukfPufQZZeFNB0KgOa1H-8" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="" vertex="1">
-          <mxGeometry height="43" width="43" x="252" as="geometry">
-            <mxRectangle height="43" width="43" as="alternateBounds" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="ukfPufQZZeFNB0KgOa1H-12" parent="ukfPufQZZeFNB0KgOa1H-8" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="original | expanded" vertex="1">
-          <mxGeometry height="43" width="166" x="295" as="geometry">
-            <mxRectangle height="43" width="166" as="alternateBounds" />
-          </mxGeometry>
-        </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-13" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#ffffff,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="129" as="geometry" />
+          <mxGeometry height="43" width="461" y="86" as="geometry" />
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-14" parent="ukfPufQZZeFNB0KgOa1H-13" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="string" vertex="1">
           <mxGeometry height="43" width="65" as="geometry">
@@ -84,7 +61,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-18" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#F1F1FF,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="172" as="geometry" />
+          <mxGeometry height="43" width="461" y="129" as="geometry" />
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-19" parent="ukfPufQZZeFNB0KgOa1H-18" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="int" vertex="1">
           <mxGeometry height="43" width="65" as="geometry">
@@ -107,7 +84,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-23" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#ffffff,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="215" as="geometry" />
+          <mxGeometry height="43" width="461" y="172" as="geometry" />
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-24" parent="ukfPufQZZeFNB0KgOa1H-23" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="string" vertex="1">
           <mxGeometry height="43" width="65" as="geometry">
@@ -130,7 +107,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-28" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#F1F1FF,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="258" as="geometry" />
+          <mxGeometry height="43" width="461" y="215" as="geometry" />
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-29" parent="ukfPufQZZeFNB0KgOa1H-28" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="int" vertex="1">
           <mxGeometry height="43" width="65" as="geometry">
@@ -153,7 +130,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-33" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#ffffff,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="301" as="geometry" />
+          <mxGeometry height="43" width="461" y="258" as="geometry" />
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-34" parent="ukfPufQZZeFNB0KgOa1H-33" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="string" vertex="1">
           <mxGeometry height="43" width="65" as="geometry">
@@ -176,7 +153,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-38" parent="ukfPufQZZeFNB0KgOa1H-2" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=1;fillColor=light-dark(#F1F1FF,#1f2020);strokeColor=inherit;strokeWidth=1;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;" vertex="1">
-          <mxGeometry height="43" width="461" y="344" as="geometry" />
+          <mxGeometry height="43" width="461" y="301" as="geometry" />
         </mxCell>
         <mxCell id="ukfPufQZZeFNB0KgOa1H-39" parent="ukfPufQZZeFNB0KgOa1H-38" style="shape=partialRectangle;connectable=0;fillColor=none;strokeColor=light-dark(#9370DB,#cccccc);strokeWidth=1;fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;top=1;left=1;bottom=1;right=1;align=left;spacingLeft=8;overflow=hidden;fontSize=16;" value="int" vertex="1">
           <mxGeometry height="43" width="65" as="geometry">

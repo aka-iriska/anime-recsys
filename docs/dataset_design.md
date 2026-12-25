@@ -13,7 +13,7 @@
 нового `users_rates.csv`. Найти её можно по `rate_id`, который у парсера называется `id`.
 Для истории ключом служит `event_id` (в выгрузке `id`), для избранного сочетание
 `user_id`, `category` и `position`. Для пользователя сверяем `user_id` в трёх
-таблицах доступа. Поле `cohort` из v1 в снимок v2 не переносится.
+таблицах доступа. В обеих версиях `users.csv` содержит только ID и доступность данных.
 
 Поле `source_sha256` фиксирует версии входных CSV и манифестов, `output_sha256`
 позволяет проверить целостность итоговых CSV. Статусы доступа и пустые списки различаются.
@@ -47,7 +47,7 @@
 
 | Таблица | Строки | Ключ и содержание | Источник |
 | --- | ---: | --- | --- |
-| `users` | 2000 | `user_id` - ключ; принадлежность к исходной/добавленной группе и доступность rates, history, favourites. Доступная, но пустая история отличается от недоступной. | `cohort_manifest.json`, `*_access.csv` |
+| `users` | 2000 | Ключ `user_id`, доступность и HTTP-статусы списков, истории и избранного. Доступная, но пустая история отличается от недоступной. | `cohort_manifest.json`, `*_access.csv` |
 | `user_anime_rates` | 694 673 | `rate_id` - ключ; уникальная пара (`user_id`, `anime_id`); `score`, `status`, `episodes`, `rewatches`, `volumes`, `chapters`, `text`, `text_html`, `created_at`, `updated_at`, `target_type`. `target_id` переименован в `anime_id`. | расширенный `users_rates.csv` |
 | `user_anime_history` | 1 733 347 | `event_id` - ключ; `user_id`, `anime_id`, `event_at`, `description`. Для одной пары допустимо много событий. `id` переименован в `event_id`, `created_at` - в `event_at`. | оба `users_history.csv` |
 | `user_favourites` | 21 010 | (`user_id`, `category`, `target_id`) - проверяемая уникальная тройка; `position`. `target_id` означает аниме только при `category='animes'`. | `user_favourites.csv` |
@@ -85,7 +85,6 @@ erDiagram
 
     users {
         int user_id PK
-        string cohort "original | expanded"
         string rates_access
         int rates_http_status
         string history_access

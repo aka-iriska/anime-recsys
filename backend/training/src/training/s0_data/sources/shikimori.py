@@ -15,6 +15,10 @@ OLD = RAW / "shikimori_all_status_history_2026-12-16"
 EXPANDED = RAW / "shikimori_expanded_users_2000_2026-12-16"
 CATALOG = RAW / "shikimori_catalog_2026-12-16"
 OUTPUT = ROOT / "data" / "processed" / "shikimori_v1"
+USER_FIELDS = (
+    "user_id", "rates_access", "rates_http_status", "history_access",
+    "history_http_status", "favourites_access", "favourites_http_status",
+)
 
 csv.field_size_limit(2**31 - 1)
 
@@ -66,11 +70,7 @@ def access(path: Path) -> dict[str, dict[str, str]]:
 
 
 def build_users() -> int:
-    """Строит users.csv: когорта из cohort_manifest.json с доступностью данных.
-
-    Для каждого пользователя сохраняет группу (original/expanded) и доступность
-    rates, history и favourites. Доступная, но пустая история отличается от
-    недоступной.
+    """Сохраняет ID пользователей и доступность списков, истории и избранного.
 
     :returns: Число пользователей.
     """
@@ -92,18 +92,15 @@ def build_users() -> int:
     if set(old_history) != old_users or set(new_history) != new_users:
         raise ValueError("History access does not match the two cohort groups")
 
-    columns = [
-        "user_id", "cohort", "rates_access", "rates_http_status",
-        "history_access", "history_http_status", "favourites_access",
-        "favourites_http_status",
-    ]
-    handle, table = writer(OUTPUT / "users.csv", columns)
+    # Обе выгрузки истории содержат разные наборы пользователей.
+    history_by_id = old_history | new_history
+    fields = list(USER_FIELDS)
+    handle, table = writer(OUTPUT / "users.csv", fields)
     with handle:
         for user_id in user_ids:
-            history = old_history[user_id] if user_id in old_users else new_history[user_id]
+            history = history_by_id[user_id]
             table.writerow({
                 "user_id": user_id,
-                "cohort": "original" if user_id in old_users else "expanded",
                 "rates_access": rates[user_id]["access"],
                 "rates_http_status": rates[user_id]["http_status"],
                 "history_access": history["access"],
