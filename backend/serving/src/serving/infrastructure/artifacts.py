@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, fields
 from pathlib import Path
 
 import pandas as pd
@@ -10,10 +10,23 @@ from catboost import CatBoostRanker
 from core import config
 from core.catalog import anime as anime_catalog
 from core.settings import RerankSettings
+from serving.domain.models import RankerArtifacts, RerankRules
 
 RETRIEVAL_ARTIFACTS = config.MODELS / "retrieval_v0"  # retrieval (iALS или EASE) и справочник аниме для выдачи
-RERANK_ARTIFACTS = config.MODELS / "rerank_v0"  # данные и настройки правил ленты (serving.rerank)
+RERANK_ARTIFACTS = config.MODELS / "rerank_v0"  # данные и настройки правил ленты (serving.domain.rerank)
 RANKER_ARTIFACTS = config.MODELS / "ranker_v0"  # CatBoost и данные каталога для признаков пары
+
+
+def save_anime_values(path: Path, values: pd.Series, column: str) -> None:
+    """Сохраняет признак аниме в CSV с явной колонкой идентификатора.
+
+    :param path: Путь к файлу.
+    :param values: Значения признака с индексом по аниме.
+    :param column: Название признака в файле.
+    """
+    indexed = values.rename_axis("anime_id")
+    table = indexed.reset_index(name=column)
+    table.to_csv(path, index=False)
 
 
 def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Series, popularity: pd.Series,
@@ -32,33 +45,18 @@ def save_rerank(path: Path, prequels: dict[int, set[int]], franchise_of: pd.Seri
 
     # приквелы - по строке на пару «аниме, его приквел»
     pairs = [(anime_id, prequel) for anime_id, own in prequels.items() for prequel in sorted(own)]
-    pd.DataFrame(pairs, columns=["anime_id", "prequel_id"]).to_csv(path / "prequels.csv", index=False)
-    franchise_of.rename_axis("anime_id").reset_index(name="franchise").to_csv(path / "franchise.csv", index=False)
-    popularity.rename_axis("anime_id").reset_index(name="popularity").to_csv(path / "popularity.csv", index=False)
+    prequel_table = pd.DataFrame(pairs, columns=["anime_id", "prequel_id"])
+    prequel_table.to_csv(path / "prequels.csv", index=False)
+
+    # Сохраняем признаки для ограничений и штрафов при выдаче.
+    save_anime_values(path / "franchise.csv", franchise_of, "franchise")
+    save_anime_values(path / "popularity.csv", popularity, "popularity")
     themes.to_csv(path / "themes.csv", index=False)
     with (path / "settings.json").open("w", encoding="utf-8") as handle:
         settings_dict = asdict(settings)
         json.dump(settings_dict, handle, ensure_ascii=False, indent=2)
     with (path / "manifest.json").open("w", encoding="utf-8") as handle:
         json.dump(manifest, handle, ensure_ascii=False, indent=2)
-
-
-@dataclass(frozen=True)
-class RerankRules:
-    """Данные каталога и настройки правил ленты в том виде, в каком их ждёт serving.rerank.rerank.
-
-    :cvar prequels: anime_id → его прямые приквелы.
-    :cvar franchise_of: anime_id → франшиза.
-    :cvar popularity: anime_id → log(1 + число зрителей) по всем пользователям.
-    :cvar settings: Принятые настройки правил (длина ленты, лимит франшизы, штраф).
-    :cvar theme_of: anime_id → его темы Shikimori (для лимита одной темы); аниме без тем здесь нет.
-    """
-
-    prequels: dict[int, set[int]]
-    franchise_of: pd.Series
-    popularity: pd.Series
-    settings: RerankSettings
-    theme_of: dict[int, frozenset[int]] = field(default_factory=dict)
 
 
 def load_rerank(path: Path) -> RerankRules:
@@ -68,7 +66,10 @@ def load_rerank(path: Path) -> RerankRules:
     :returns: RerankRules.
     """
     pairs = pd.read_csv(path / "prequels.csv")
-    prequels = pairs.groupby("anime_id")["prequel_id"].apply(set).to_dict()
+    groups = pairs.groupby("anime_id")["prequel_id"]
+    prequel_sets = groups.apply(set)
+    prequels = prequel_sets.to_dict()
+
     franchise_table = pd.read_csv(path / "franchise.csv")
     franchise_of = franchise_table.set_index("anime_id")["franchise"]
     popularity_table = pd.read_csv(path / "popularity.csv")
@@ -89,27 +90,6 @@ def load_rerank(path: Path) -> RerankRules:
                        theme_of=theme_of)
 
 
-@dataclass(frozen=True)
-class RankerArtifacts:
-    """Всё, что нужно ranking в выдаче: модель, порядок признаков и данные каталога для признаков.
-
-    :cvar model: Обученный CatBoostRanker.
-    :cvar columns: Колонки-признаки в том порядке, в котором модель их ждёт.
-    :cvar item_features: Признаки аниме каталога (anime.anime_features), индекс anime_id.
-    :cvar popularity: anime_id → log(1 + число train-зрителей) - признак в том же масштабе,
-        что при обучении и оценке модели.
-    :cvar links: Связи аниме каталога (franchise.load_anime_links): source, anime_id, link.
-    :cvar genres: Жанры аниме каталога (history.load_anime_genres): anime_id, genre_id.
-    """
-
-    model: CatBoostRanker
-    columns: list[str]
-    item_features: pd.DataFrame
-    popularity: pd.Series
-    links: pd.DataFrame
-    genres: pd.DataFrame
-
-
 def save_ranker(path: Path, ranker: RankerArtifacts, manifest: dict) -> None:
     """Сохраняет CatBoost вместе с порядком признаков и данными каталога для признаков пары.
 
@@ -118,7 +98,10 @@ def save_ranker(path: Path, ranker: RankerArtifacts, manifest: dict) -> None:
     :param manifest: Сводка обучения (дата, версия данных, метрики и т. п.).
     """
     path.mkdir(parents=True, exist_ok=True)
-    ranker.model.save_model(str(path / "ranker.cbm"))
+    if not isinstance(ranker.model, CatBoostRanker):
+        raise TypeError("Для экспорта нужен CatBoostRanker")
+    model_path = str(path / "ranker.cbm")
+    ranker.model.save_model(model_path)
 
     # порядок признаков: модель применяется к колонкам строго в этом порядке
     categorical = [c for c in ranker.columns if c in anime_catalog.CATEGORICAL_FEATURES]
@@ -126,7 +109,7 @@ def save_ranker(path: Path, ranker: RankerArtifacts, manifest: dict) -> None:
     with (path / "features.json").open("w", encoding="utf-8") as handle:
         json.dump(features, handle, ensure_ascii=False, indent=2)
     ranker.item_features.to_csv(path / "item_features.csv")
-    ranker.popularity.rename_axis("anime_id").reset_index(name="popularity").to_csv(path / "popularity.csv", index=False)
+    save_anime_values(path / "popularity.csv", ranker.popularity, "popularity")
     ranker.links.to_csv(path / "links.csv", index=False)
     ranker.genres.to_csv(path / "genres.csv", index=False)
     with (path / "manifest.json").open("w", encoding="utf-8") as handle:
@@ -140,7 +123,8 @@ def load_ranker(path: Path) -> RankerArtifacts:
     :returns: RankerArtifacts.
     """
     model = CatBoostRanker()
-    model.load_model(str(path / "ranker.cbm"))
+    model_path = str(path / "ranker.cbm")
+    model.load_model(model_path)
     with (path / "features.json").open(encoding="utf-8") as handle:
         features = json.load(handle)
 

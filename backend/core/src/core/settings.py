@@ -23,7 +23,7 @@ class ProtocolSettings:
         только в train (с interactions_v4 - mal_v1); None - только Shikimori.
     :cvar extra_user_offset: Сдвиг их user_id, чтобы не пересечься с id Shikimori (у Shikimori меньше 2 млн).
     :cvar feed_source: Сайт, для чьих пользователей строится лента (колонка source). Пользователи
-        extra_train_from участвуют только в обучении iALS: примеры CatBoost и популярность считаются
+        extra_train_from формируют априор EASE. Примеры CatBoost и популярность считаются
         по feed_source. У пользователей MAL (снимок 2022-03-27) нет аниме новее снимка, и с ними
         новые аниме выглядели бы непопулярными и плохими кандидатами.
     :cvar min_explicit_for_mean: Минимум явных оценок пользователя для флага p_above_mean.
@@ -38,7 +38,7 @@ class ProtocolSettings:
     kept_kinds: tuple[str, ...] = ("tv", "movie", "ova", "ona", "special", "tv_special")
     min_completed_per_anime: int = 5
     main_positive: str = "p_liked"
-    inherit_split_from: str | None = "interactions_v2"
+    inherit_split_from: str | None = None
     extra_train_from: str | None = "mal_v1"
     extra_user_offset: int = 10_000_000
     feed_source: str = "shikimori"
@@ -63,7 +63,7 @@ class RetrievalSettings:
 
 @dataclass(frozen=True)
 class RerankSettings:
-    """Правила ленты (E08, serving.rerank): наименьший штраф, при котором с одним аниме на
+    """Правила ленты (E08, serving.domain.rerank): наименьший штраф, при котором с одним аниме на
     франшизу выполняется критерий покрытия итогового списка.
 
     :cvar feed_length: Длина ленты.
@@ -76,6 +76,7 @@ class RerankSettings:
     :cvar max_per_theme: Не больше стольких аниме одной темы Shikimori (исэкай, школа...) на странице
         ленты; аниме с несколькими темами занимает место в каждой; None - без лимита. 2 убирает повторы
         3+ раз почти без потери ndcg@10 (E22).
+    :cvar max_sequels: Мягкий лимит прямых продолжений на страницу по всем франшизам, None отключает его.
     """
 
     feed_length: int = 10
@@ -84,6 +85,7 @@ class RerankSettings:
     stale_sequel_years: float = 2.0
     stale_sequel_weight: float = 1.0
     max_per_theme: int | None = 2
+    max_sequels: int | None = 3
 
 
 @dataclass(frozen=True)

@@ -44,7 +44,9 @@ def anime_features(anime: pd.DataFrame) -> pd.DataFrame:
     :returns: DataFrame с индексом anime_id: year, episodes, duration, total_minutes, kind,
         rating, origin, studio.
     """
-    index = pd.Index(anime["anime_id"].to_numpy(), name="anime_id")
+    # Привязываем строки к идентификаторам независимо от исходного индекса.
+    anime_ids = anime["anime_id"].to_numpy()
+    index = pd.Index(anime_ids, name="anime_id")
     features = pd.DataFrame(index=index)
 
     # год выхода - первые 4 символа даты начала показа
@@ -53,8 +55,10 @@ def anime_features(anime: pd.DataFrame) -> pd.DataFrame:
     features["year"] = year.to_numpy()
 
     # 0 серий или 0 минут - это пропуск данных, а не настоящий ноль
-    episodes = anime["episodes"].replace(0, np.nan).to_numpy(dtype=float)
-    duration = anime["duration"].replace(0, np.nan).to_numpy(dtype=float)
+    episode_counts = anime["episodes"].replace(0, np.nan)
+    durations = anime["duration"].replace(0, np.nan)
+    episodes = episode_counts.to_numpy(dtype=float)
+    duration = durations.to_numpy(dtype=float)
     features["episodes"] = episodes
     features["duration"] = duration
 
@@ -63,7 +67,9 @@ def anime_features(anime: pd.DataFrame) -> pd.DataFrame:
 
     # категориальные признаки CatBoost закодирует сам; ему нужны строки без пропусков
     for column in ("kind", "rating", "origin"):
-        features[column] = anime[column].fillna("unknown").astype(str).to_numpy()
+        values = anime[column].fillna("unknown")
+        text = values.astype(str)
+        features[column] = text.to_numpy()
     studio = anime["studio_id"].map(studio_name)
     features["studio"] = studio.to_numpy()
     logs.table(logger, "признаки аниме (одинаковы для всех пользователей)", features)
@@ -78,7 +84,8 @@ def studio_name(studio_id: float) -> str:
     """
     if pd.isna(studio_id):
         return "unknown"
-    return str(int(studio_id))
+    identifier = int(studio_id)
+    return str(identifier)
 
 
 CATEGORICAL_FEATURES: list[str] = ["kind", "rating", "origin", "studio"]
@@ -124,5 +131,6 @@ def categorical_as_text(features: pd.DataFrame) -> pd.DataFrame:
         values = features[column].astype("object")
         is_present = values.notna()
         values = values.where(is_present, "unknown")
-        features[column] = values.astype(str).to_numpy(dtype=object)
+        text = values.astype(str)
+        features[column] = text.to_numpy(dtype=object)
     return features

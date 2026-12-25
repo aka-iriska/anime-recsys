@@ -23,13 +23,14 @@ def training_stage_imports(path: Path) -> list[int]:
 
 
 def test_stage_imports_only_earlier_stages():
-    """Модуль этапа sN импортирует только core, serving и этапы с меньшим номером."""
+    """Модуль этапа sN импортирует только core, serving и свой или более ранние этапы."""
     violations = []
-    for path in STAGES_ROOT.glob("s*_*/*.py"):
-        own = stage_number(path.parent.name)
+    for path in STAGES_ROOT.glob("s*_*/**/*.py"):
+        relative = path.relative_to(STAGES_ROOT)
+        own = stage_number(relative.parts[0])
         for imported in training_stage_imports(path):
             if imported > own:
-                violations.append(f"{path.name}: s{imported}")
+                violations.append(f"{relative}: s{imported}")
     assert not violations
 
 

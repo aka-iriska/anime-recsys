@@ -18,6 +18,46 @@ def load_anime_genres() -> pd.DataFrame:
     return pd.read_csv(config.SOURCE / "anime_genres.csv")
 
 
+def _history_shares(watched: pd.DataFrame, attribute: str, sizes: pd.Series) -> pd.DataFrame:
+    """Считает долю истории пользователя с каждым значением признака.
+
+    :param watched: Просмотры с жанрами или типами тайтлов.
+    :param attribute: Колонка признака, например genre_id или kind.
+    :param sizes: Число тайтлов до раскрытия жанров, индекс user_id.
+    :returns: Доля share для каждой пары пользователя и значения признака.
+    """
+    # Один тайтл может входить сразу в несколько жанров.
+    keys = ["user_id", attribute]
+    grouped = watched.groupby(keys)
+    counts = grouped.size()
+    frequencies = counts.reset_index(name="n")
+
+    # Делим на число тайтлов, включая тайтлы без жанров.
+    totals = frequencies["user_id"].map(sizes)
+    frequencies["share"] = frequencies["n"] / totals
+    return frequencies[[*keys, "share"]]
+
+
+def _genre_matches(pairs: pd.DataFrame, genres: pd.DataFrame, shares: pd.DataFrame) -> pd.DataFrame:
+    """Сводит доли жанров кандидата к среднему и максимуму для каждой уникальной пары.
+
+    :param pairs: Пользователи и кандидаты.
+    :param genres: Связи anime_id и genre_id.
+    :param shares: Доля каждого жанра в истории пользователя.
+    :returns: Таблица с индексом по пользователю и кандидату.
+    """
+    # Учитываем и жанры, которые пользователь ещё не смотрел.
+    unique = pairs.drop_duplicates()
+    candidate = unique.merge(genres, on="anime_id")
+    candidate = candidate.merge(shares, on=["user_id", "genre_id"], how="left")
+    candidate["share"] = candidate["share"].fillna(0.0)
+    logs.table(logger, "жанры: каждый жанр кандидата и его доля в истории", candidate)
+
+    # Жанры одного кандидата получают одинаковый вес.
+    grouped = candidate.groupby(["user_id", "anime_id"])["share"]
+    return grouped.agg(genre_match="mean", genre_max="max")
+
+
 def genre_features(pairs: pd.DataFrame, history: pd.DataFrame, genres: pd.DataFrame) -> pd.DataFrame:
     """Насколько жанры кандидата типичны для истории пользователя.
 
@@ -30,34 +70,23 @@ def genre_features(pairs: pd.DataFrame, history: pd.DataFrame, genres: pd.DataFr
     :returns: DataFrame с колонками user_id, anime_id, genre_match, genre_max; строки в том же
         порядке, что pairs; у кандидата без жанров или пользователя без истории - NaN.
     """
-    # истории нет ни у кого (в выдаче: один пользователь без избранного) - вкус неизвестен, NaN
+    # При пустой истории предпочтения неизвестны для всех кандидатов.
+    keys = ["user_id", "anime_id"]
+    candidates = pairs[keys]
     if history.empty:
-        out = pairs[["user_id", "anime_id"]].copy()
+        out = candidates.copy()
         out[GENRE_FEATURES] = float("nan")
         return out
 
-    # жанры каждого досмотренного аниме
+    # Строим жанровый профиль только по известным просмотрам.
+    sizes = history.groupby("user_id").size()
     watched = history.merge(genres, on="anime_id")
+    shares = _history_shares(watched, "genre_id", sizes)
+    logs.table(logger, "жанры: доля истории пользователя с каждым жанром", shares)
 
-    # доля истории пользователя с каждым жанром
-    counts = watched.groupby(["user_id", "genre_id"]).size().rename("n").reset_index()
-    sizes = history.groupby("user_id").size().rename("history_size")
-    counts = counts.merge(sizes, left_on="user_id", right_index=True)
-    counts["share"] = counts["n"] / counts["history_size"]
-    logs.table(logger, "жанры: доля истории пользователя с каждым жанром", counts)
-
-    # жанры кандидатов и доля каждого из них в истории; жанра нет в истории - 0
-    asked = pairs[["user_id", "anime_id"]].drop_duplicates()
-    candidate = asked.merge(genres, on="anime_id")
-    candidate = candidate.merge(counts[["user_id", "genre_id", "share"]], on=["user_id", "genre_id"], how="left")
-    candidate["share"] = candidate["share"].fillna(0.0)
-    logs.table(logger, "жанры: каждый жанр кандидата и его доля в истории", candidate)
-
-    # средняя и наибольшая доля по жанрам кандидата
-    match = candidate.groupby(["user_id", "anime_id"])["share"].agg(genre_match="mean", genre_max="max")
-
-    # признаки для каждой пары в исходном порядке
-    out = pairs[["user_id", "anime_id"]].merge(match, left_on=["user_id", "anime_id"], right_index=True, how="left")
+    # Возвращаем признаки в исходном порядке, включая повторные пары.
+    match = _genre_matches(candidates, genres, shares)
+    out = candidates.merge(match, left_on=keys, right_index=True, how="left")
 
     # пользователь без истории: вкус неизвестен - NaN, а не 0 («жанры не совпали»)
     no_history = ~out["user_id"].isin(history["user_id"])
@@ -75,28 +104,28 @@ def profile_features(pairs: pd.DataFrame, history: pd.DataFrame, item_features: 
     :returns: DataFrame с колонками user_id, anime_id, history_size, mean_year, year_gap,
         kind_share; строки в том же порядке, что pairs.
     """
-    # год и тип каждого досмотренного аниме
-    watched = history.merge(item_features[["year", "kind"]], left_on="anime_id", right_index=True)
-
-    # сколько досмотрено и средний год выхода истории
-    user = watched.groupby("user_id").agg(history_size=("anime_id", "size"), mean_year=("year", "mean"))
+    # Считаем размер и средний год по тайтлам, найденным в справочнике.
+    attributes = item_features[["year", "kind"]]
+    watched = history.merge(attributes, left_on="anime_id", right_index=True)
+    by_user = watched.groupby("user_id")
+    user = by_user.agg(history_size=("anime_id", "size"), mean_year=("year", "mean"))
     logs.table(logger, "профиль: размер истории и средний год у каждого пользователя", user)
 
-    # доля каждого типа (tv, movie, ...) в истории пользователя
-    kinds = watched.groupby(["user_id", "kind"]).size().rename("n").reset_index()
-    kinds = kinds.merge(user["history_size"], left_on="user_id", right_index=True)
-    kinds["kind_share"] = kinds["n"] / kinds["history_size"]
+    # Считаем долю каждого типа тайтлов в профиле.
+    shares = _history_shares(watched, "kind", user["history_size"])
+    kinds = shares.rename(columns={"share": "kind_share"})
     logs.table(logger, "профиль: доля каждого типа в истории", kinds)
 
-    # год и тип кандидата
-    out = pairs[["user_id", "anime_id"]].merge(item_features[["year", "kind"]], left_on="anime_id", right_index=True, how="left")
+    # Получаем тип и год кандидата, сохраняя пары без метаданных.
+    candidates = pairs[["user_id", "anime_id"]]
+    out = candidates.merge(attributes, left_on="anime_id", right_index=True, how="left")
 
     # признаки пользователя и разница года кандидата со средним годом истории
     out = out.merge(user, left_on="user_id", right_index=True, how="left")
     out["year_gap"] = out["year"] - out["mean_year"]
 
     # доля типа кандидата в истории; такого типа в истории нет - 0
-    out = out.merge(kinds[["user_id", "kind", "kind_share"]], on=["user_id", "kind"], how="left")
+    out = out.merge(kinds, on=["user_id", "kind"], how="left")
     out["kind_share"] = out["kind_share"].fillna(0.0)
     out = out[["user_id", "anime_id", *PROFILE_FEATURES]]
     logs.table(logger, "итог: признаки профиля для каждой пары", out)

@@ -11,9 +11,8 @@ from core.catalog import franchise
 from core.catalog.rules import build_catalog, restrict_to_catalog
 from core.settings import PROTOCOL, as_manifest
 from core.validation import require
-from training.s0_data import mal
-from training.s1_protocol.labels import add_above_mean, mark_positives
-from training.s1_protocol.split import (
+from training.s0_data.sources import mal
+from training.s1_protocol.holdout.split import (
     SPLITS,
     TARGET_SPLITS,
     VISIBLE_SPLITS,
@@ -23,6 +22,7 @@ from training.s1_protocol.split import (
     inherit_split,
     split_rows,
 )
+from training.s1_protocol.labels import add_above_mean, mark_positives
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -113,10 +113,11 @@ def protocol_summary(table: pd.DataFrame, catalog: set[int]) -> dict[str, int]:
     :returns: {название: число}.
     """
     positives = table[table["is_positive"]]
+    user_count = table["user_id"].nunique()
     summary = {
         "catalog_anime": len(catalog),
         "rows": len(table),
-        "users": int(table["user_id"].nunique()),
+        "users": int(user_count),
         "positives": int(positives.shape[0]),
     }
 
@@ -124,8 +125,10 @@ def protocol_summary(table: pd.DataFrame, catalog: set[int]) -> dict[str, int]:
     for name in SPLITS:
         rows = table[table["split"] == name]
         summary[f"{name}_rows"] = len(rows)
-        summary[f"{name}_users"] = int(rows["user_id"].nunique())
-        summary[f"{name}_positives"] = int(rows["is_positive"].sum())
+        users = rows["user_id"].nunique()
+        positive_count = rows["is_positive"].sum()
+        summary[f"{name}_users"] = int(users)
+        summary[f"{name}_positives"] = int(positive_count)
     return summary
 
 
@@ -316,8 +319,12 @@ def build_interactions() -> None:
     summary["targets_moved_for_holes"] = moved_targets
     summary["eval_users_below_min_positives"] = eval_users_below_min(table)
     is_extra = table["source"] != "shikimori"
-    summary["extra_train_users"] = int(table.loc[is_extra, "user_id"].nunique())
-    summary["extra_train_rows"] = int(is_extra.sum())
+    extra_users = table.loc[is_extra, "user_id"]
+    user_count = extra_users.nunique()
+    summary["extra_train_users"] = int(user_count)
+    summary["extra_train_rows"] = len(extra_users)
+
+    # Сохраняем таблицу только после проверки протокола.
     config.INTERACTIONS.mkdir(parents=True)
     write_outputs(table, catalog, summary)
     summary_text = json.dumps(summary, ensure_ascii=False, indent=2)

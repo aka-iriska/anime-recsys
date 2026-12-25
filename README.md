@@ -77,9 +77,9 @@ uv run python -m training.main export                  # train final retrieval a
 ```
 
 ```python
-from serving.recommender import Recommender
+from serving.infrastructure.factory import load_recommender
 
-feed = Recommender.load().feed(history=[1, 205, 30, 47, 43], k=5)
+feed = load_recommender().feed(history=[1, 205, 30, 47, 43], k=5)
 for item in feed.items:
     print(item.card.title, "-", item.reason)
 ```

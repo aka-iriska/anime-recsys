@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from serving.rerank import Candidates, FeedRules, pick_with_limits, rerank
+from serving.domain.rerank import Candidates, FeedRules, pick_with_limits, rerank
 
 # пять кандидатов разных франшиз; баллы по убыванию; 1, 2, 3 - исэкай (7), 3 и 4 - ещё и школа (8)
 ANIME = np.array([1, 2, 3, 4, 5])
@@ -15,7 +15,9 @@ def feed(k: int, max_per_theme: int | None) -> list[int]:
     rules = FeedRules(franchise_of=FRANCHISE, prequels={}, max_per_franchise=None, popularity_weight=0.0,
                       require_prequel=False, theme_of=THEME_OF, max_per_theme=max_per_theme)
     candidates = Candidates(ANIME, SCORES, np.zeros(5))
-    return rerank(candidates, set(), rules, k=k).tolist()
+    completed = set()
+    ranked = rerank(candidates, completed, rules, k=k)
+    return ranked.tolist()
 
 
 def test_without_theme_limit_keeps_order():

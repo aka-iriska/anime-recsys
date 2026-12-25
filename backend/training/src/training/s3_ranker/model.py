@@ -12,7 +12,8 @@ from core.catalog import anime, franchise, history, pairs
 from core.catalog.pairs import FEATURE_GROUPS, group_columns
 from core.settings import PROTOCOL
 from core.validation import require
-from training.s1_protocol import metrics, protocol, stats, store
+from training.s1_protocol import metrics, stats
+from training.s1_protocol.holdout import protocol, store
 from training.s2_candidates.popularity import item_popularity
 from training.s3_ranker import dataset as rd
 from training.s3_ranker.config import RANKING
@@ -84,7 +85,9 @@ def popularity_by_fold(table: pd.DataFrame, users: dict[int, rd.UserSplit]) -> p
 
     # часть каждого просмотра: часть его пользователя, -1 - пользователь не попал в части
     fold_of_user = {user_id: user.fold for user_id, user in users.items()}
-    user_fold = completed["user_id"].map(fold_of_user).fillna(-1).astype(int)
+    mapped = completed["user_id"].map(fold_of_user)
+    folds = mapped.fillna(-1)
+    user_fold = folds.astype(int)
 
     frames = []
     for fold in [-1, *range(RANKING.n_folds)]:
@@ -146,7 +149,8 @@ def make_pool(data: pd.DataFrame, columns: list[str], partial: bool = False) -> 
     :returns: Pool для обучения CatBoostRanker.
     """
     # каких признаков из полного набора не хватает; без явного partial=True это ошибка
-    full = group_columns(list(FEATURE_GROUPS))
+    groups = list(FEATURE_GROUPS)
+    full = group_columns(groups)
     missing = [c for c in full if c not in columns]
     if missing and not partial:
         raise ValueError(f"CatBoost без признаков {missing}; для сравнения урезанных наборов передайте partial=True")
@@ -158,8 +162,9 @@ def make_pool(data: pd.DataFrame, columns: list[str], partial: bool = False) -> 
     # идентификатор списка: группа и пользователь (train и val не смешиваются)
     group_id = data["group"] + "_" + data["user_id"].astype(str)
     cat_features = [c for c in columns if c in anime.CATEGORICAL_FEATURES]
-    n_rows = logs.num(len(data))
-    n_lists = logs.num(group_id.nunique())
+    list_count = group_id.nunique()
+    n_rows = logs.num(data.shape[0])
+    n_lists = logs.num(list_count)
     logger.debug("Pool: %s строк, %s списков (пользователей), %d признаков, из них категориальных %d",
                  n_rows, n_lists, len(columns), len(cat_features))
     return Pool(features, label=data["label"], group_id=group_id, cat_features=cat_features)
@@ -179,9 +184,12 @@ def train_ranker(train_pool: Pool, params: dict | None = None, eval_pool: Pool |
     overrides = params or {}
     params = {**defaults, **overrides}
 
+    # Разделяем функцию потерь и метрику для контроля качества.
+    loss = params.pop("loss_function", RANKING.loss)
+    metric = params.pop("eval_metric", "NDCG:top=10")
     model = CatBoostRanker(
-        loss_function=RANKING.loss,
-        eval_metric="NDCG:top=10",
+        loss_function=loss,
+        eval_metric=metric,
         verbose=False,
         allow_writing_files=False,  # не создавать папку catboost_info с логами
         **params,
@@ -287,7 +295,8 @@ def prepare() -> tuple[pd.DataFrame, list[str]]:
     logs.counts(logger, "строки по группам", data["group"])
 
     # все признаки всех групп: модель по умолчанию учится только на полном наборе
-    columns = group_columns(list(FEATURE_GROUPS))
+    groups = list(FEATURE_GROUPS)
+    columns = group_columns(groups)
     return data, columns
 
 

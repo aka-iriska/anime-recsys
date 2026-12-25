@@ -1,7 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from serving.candidates import EaseParams, EaseRetrieval, load_retrieval, save_retrieval
+from serving.domain.candidates import EaseParams, EaseRetrieval
+from serving.infrastructure.retrieval import load_retrieval, save_retrieval
 
 WEIGHTS = np.array([
     [0.0, 0.8, 0.1, 0.0],

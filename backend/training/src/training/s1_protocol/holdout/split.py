@@ -22,12 +22,14 @@ def assign_user_groups(table: pd.DataFrame) -> pd.Series:
     positives = table.loc[table["is_positive"]].groupby("user_id").size()
 
     # по умолчанию все пользователи в train
-    user_ids = np.sort(table["user_id"].unique())
+    users = table["user_id"].unique()
+    user_ids = np.sort(users)
     groups = pd.Series("train", index=user_ids, name="user_group")
 
     # оцениваемые - с достаточным числом позитивов, в случайном порядке
     enough = positives[positives >= PROTOCOL.min_positives_per_user]
-    eligible = np.sort(enough.index.to_numpy())
+    eligible_ids = enough.index.to_numpy()
+    eligible = np.sort(eligible_ids)
     rng = np.random.default_rng(PROTOCOL.seed)
     shuffled = rng.permutation(eligible)
     n_test = round(PROTOCOL.test_user_fraction * len(eligible))
@@ -56,19 +58,22 @@ def pick_targets(watched: np.ndarray, sequels: dict[int, set[int]], rng: np.rand
         пользователей): обычно можно спрятать около 70% истории, а прячется 20%. Пустой
         массив, если спрятать нечего.
     """
-    watched_set = set(watched.tolist())
+    watched_ids = watched.tolist()
+    watched_set = set(watched_ids)
 
     # можно прятать: ни одно прямое продолжение аниме не досмотрено
     hideable = []
-    for anime_id in watched.tolist():
+    for anime_id in watched_ids:
         own_sequels = sequels.get(anime_id, set())
         sequel_watched = bool(own_sequels & watched_set)
         if not sequel_watched:
             hideable.append(anime_id)
 
     # сколько прятать: доля от всего досмотренного, но не больше, чем можно
-    n_target = max(1, round(fraction * len(watched)))
-    n_target = min(n_target, len(hideable))
+    requested = round(fraction * len(watched))
+    available = len(hideable)
+    n_target = max(1, requested)
+    n_target = min(n_target, available)
     options = np.array(hideable, dtype=watched.dtype)
     return rng.choice(options, size=n_target, replace=False)
 
@@ -186,8 +191,10 @@ def drop_unusable_users(table: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     positives = table[table["is_positive"]]
 
     # input и target для валидационной и тестовой выборок
-    n_input = positives[positives["split"].isin(["val_input", "test_input"])].groupby("user_id").size()
-    n_target = positives[positives["split"].isin(TARGET_SPLITS)].groupby("user_id").size()
+    inputs = positives["split"].isin(["val_input", "test_input"])
+    targets = positives["split"].isin(TARGET_SPLITS)
+    n_input = positives[inputs].groupby("user_id").size()
+    n_target = positives[targets].groupby("user_id").size()
 
     eval_users = table.loc[table["split"] != "train", "user_id"].unique()
     usable = set(n_input.index[n_input >= 1]) & set(n_target.index[n_target >= 1])

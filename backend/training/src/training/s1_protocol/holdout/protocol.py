@@ -64,6 +64,7 @@ def make_score_ranker(score_user: Callable[[int], np.ndarray], item_ids: np.ndar
     :returns: Функция ranker(user_id, candidates).
     """
     def ranker(user_id: int, candidates: np.ndarray) -> np.ndarray:
+        """Упорядочивает кандидатов по баллам пользователя для всего каталога."""
         # баллы всех аниме, из них - только кандидатов
         scores = score_user(user_id)
         columns = np.searchsorted(item_ids, candidates)

@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from serving.rerank import Candidates, FeedRules, allowed_by_prequel, rerank
+from serving.domain.rerank import Candidates, FeedRules, allowed_by_prequel, rerank
 
 # пять кандидатов: 1, 2, 3 - одна франшиза, 4 и 5 - сами по себе; баллы по убыванию
 ANIME = np.array([1, 2, 3, 4, 5])
@@ -17,7 +17,9 @@ def feed(k: int = 3, completed: set[int] | None = None, penalty: np.ndarray | No
     params.update(rule_params)
     rules = FeedRules(franchise_of=FRANCHISE, **params)
     candidates = Candidates(ANIME, scores, popularity, penalty)
-    return rerank(candidates, completed or set(), rules, k=k).tolist()
+    history = completed or set()
+    ranked = rerank(candidates, history, rules, k=k)
+    return ranked.tolist()
 
 
 def test_without_rules_keeps_ranking_order():
@@ -40,15 +42,20 @@ def test_franchise_limit_backfills_when_not_enough_franchises():
 def test_prequel_rule_hides_sequel_until_prequel_completed():
     """Продолжение скрыто, пока не досмотрен его приквел."""
     prequels = {2: {1}}
-    assert allowed_by_prequel(ANIME, set(), prequels).tolist() == [True, False, True, True, True]
-    assert allowed_by_prequel(ANIME, {1}, prequels).tolist() == [True, True, True, True, True]
+    empty = set()
+    before = allowed_by_prequel(ANIME, empty, prequels)
+    after = allowed_by_prequel(ANIME, {1}, prequels)
+    assert before.tolist() == [True, False, True, True, True]
+    assert after.tolist() == [True, True, True, True, True]
     assert feed(prequels=prequels, require_prequel=True) == [1, 3, 4]
 
 
 def test_any_completed_prequel_is_enough():
     """Для показа продолжения хватает любого досмотренного приквела."""
     prequels = {3: {1, 2}}
-    assert allowed_by_prequel(np.array([3]), {2}, prequels).tolist() == [True]
+    candidates = np.array([3])
+    allowed = allowed_by_prequel(candidates, {2}, prequels)
+    assert allowed.tolist() == [True]
 
 
 def test_popularity_penalty_moves_popular_down():
@@ -80,3 +87,42 @@ def test_penalty_follows_prequel_filter():
     prequels = {2: {99}}
     penalty = np.array([0.0, 0.0, 5.0, 0.0, 0.0])
     assert feed(require_prequel=True, prequels=prequels, penalty=penalty, k=4) == [1, 4, 5, 3]
+
+
+def test_seven_sequels_from_different_franchises_leave_room_for_discovery():
+    """Из семи продолжений разных франшиз в десятке остаются три лучших."""
+    ids = np.arange(1, 15)
+    scores = np.arange(14, 0, -1)
+    candidates = Candidates(ids, scores, np.zeros(14))
+    franchises = pd.Series(ids, index=ids)
+    prequels = {i: {100 + i} for i in range(1, 8)}
+    rules = FeedRules(franchise_of=franchises, prequels=prequels)
+    completed = set(range(101, 108))
+
+    ranked = rerank(candidates, completed, rules, k=10)
+    assert ranked.tolist() == [1, 2, 3, 8, 9, 10, 11, 12, 13, 14]
+
+
+def test_sequel_limit_yields_only_after_other_allowed_titles_run_out():
+    """При доборе повтор темы предпочтительнее лишнего сиквела, запрет приквела обязателен."""
+    prequels = {1: {99}, 2: {10}, 3: {10}}
+    themes = {4: frozenset({7}), 5: frozenset({7})}
+    ranked = feed(
+        k=5, completed={10}, require_prequel=True, prequels=prequels,
+        max_sequels=1, theme_of=themes, max_per_theme=1,
+    )
+    assert ranked == [2, 4, 5, 3]
+
+
+def test_sequel_quota_counts_only_selected_candidates():
+    """Отложенный из-за франшизы сиквел не занимает место другого продолжения."""
+    prequels = {2: {10}, 4: {11}}
+    ranked = feed(prequels=prequels, max_per_franchise=1, max_sequels=1)
+    assert ranked == [1, 4, 5]
+
+
+def test_sequel_limit_can_be_disabled_or_set_to_zero():
+    """Без лимита сохраняется порядок баллов, при нуле вперёд проходят самостоятельные тайтлы."""
+    prequels = {1: {10}, 2: {11}}
+    assert feed(prequels=prequels, max_sequels=None) == [1, 2, 3]
+    assert feed(prequels=prequels, max_sequels=0) == [3, 4, 5]

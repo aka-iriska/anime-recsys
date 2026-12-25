@@ -58,6 +58,19 @@ def int_or_none(value) -> int | None:
     return int(value)
 
 
+def search_names(titles: pd.Series) -> pd.Series:
+    """Приводит названия к нижнему регистру и порядку строк справочника."""
+    filled = titles.fillna("")
+    normalized = filled.str.lower()
+    return normalized.reset_index(drop=True)
+
+
+def optional_text(row, field: str) -> str | None:
+    """Читает текстовое поле, которое может отсутствовать в версии справочника."""
+    value = getattr(row, field, None)
+    return text_or_none(value)
+
+
 class AnimeDirectory:
     """Справочник аниме каталога: карточка по id и поиск по названию.
 
@@ -79,8 +92,8 @@ class AnimeDirectory:
 
         # строки поиска: оба названия в нижнем регистре
         self.ids = anime["anime_id"].to_numpy()
-        self.names = anime["name"].fillna("").str.lower().reset_index(drop=True)
-        self.russian = anime["russian"].fillna("").str.lower().reset_index(drop=True)
+        self.names = search_names(anime["name"])
+        self.russian = search_names(anime["russian"])
         self.popularity = popularity.reindex(self.ids, fill_value=0.0).to_numpy()
 
     @staticmethod
@@ -90,18 +103,30 @@ class AnimeDirectory:
         :param row: Строка anime.itertuples() с полями справочника.
         :returns: AnimeCard.
         """
-        aired_on = text_or_none(getattr(row, "aired_on", None))
+        # В старых справочниках дата и количество серий могут отсутствовать.
+        aired_on = optional_text(row, "aired_on")
         year = int(aired_on[:4]) if aired_on and aired_on[:4].isdigit() else None
+        raw_episodes = getattr(row, "episodes", None)
+        episodes = int_or_none(raw_episodes)
+
+        # Нормализуем пропуски перед созданием карточки.
+        anime_id = int(row.anime_id)
+        name = str(row.name)
+        russian = text_or_none(row.russian)
+        kind = optional_text(row, "kind")
+        genres = optional_text(row, "genres")
+        poster_url = optional_text(row, "poster_url")
+        poster_main_url = optional_text(row, "poster_main_url")
         return AnimeCard(
-            anime_id=int(row.anime_id),
-            name=str(row.name),
-            russian=text_or_none(row.russian),
-            kind=text_or_none(getattr(row, "kind", None)),
+            anime_id=anime_id,
+            name=name,
+            russian=russian,
+            kind=kind,
             year=year,
-            episodes=int_or_none(getattr(row, "episodes", None)),
-            genres=text_or_none(getattr(row, "genres", None)),
-            poster_url=text_or_none(getattr(row, "poster_url", None)),
-            poster_main_url=text_or_none(getattr(row, "poster_main_url", None)),
+            episodes=episodes,
+            genres=genres,
+            poster_url=poster_url,
+            poster_main_url=poster_main_url,
         )
 
     def card(self, anime_id: int) -> AnimeCard | None:
@@ -110,7 +135,8 @@ class AnimeDirectory:
         :param anime_id: Идентификатор аниме.
         :returns: AnimeCard или None, если аниме нет в каталоге.
         """
-        return self.cards.get(int(anime_id))
+        key = int(anime_id)
+        return self.cards.get(key)
 
     def search(self, query: str, limit: int = 20) -> list[AnimeCard]:
         """Аниме каталога, в названии которых есть запрос.

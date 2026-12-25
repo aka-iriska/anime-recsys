@@ -9,7 +9,7 @@ import pandas as pd
 from core import logs
 from core.labels import below_mean_mask
 from core.settings import PROTOCOL
-from training.s1_protocol import store
+from training.s1_protocol.holdout import store
 from training.s1_protocol.matrix import build_matrix
 from training.s2_candidates import ease
 from training.s2_candidates.config import EASE
@@ -59,9 +59,11 @@ def fit_mal_prior(table: pd.DataFrame, item_ids: np.ndarray) -> MalPrior:
     weights = ease.fit_ease(gram, EASE.prior_regularization)
 
     # аниме, о которых MAL что-то знает (у новых аниме B0 пустой)
-    known_ids = np.unique(positives["anime_id"].to_numpy())
+    positive_ids = positives["anime_id"].to_numpy()
+    known_ids = np.unique(positive_ids)
     known = np.isin(item_ids, known_ids)
-    logger.info("априор MAL: аниме с сигналом %d из %d", int(known.sum()), len(item_ids))
+    known_count = known.sum()
+    logger.info("априор MAL: аниме с сигналом %d из %d", known_count, len(item_ids))
     return MalPrior(weights=weights, known=known)
 
 

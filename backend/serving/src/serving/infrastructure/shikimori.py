@@ -7,7 +7,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from core.labels import STATUSES
-from serving.settings import ServerSettings
+from serving.infrastructure.settings import ServerSettings
 
 
 class UserNotFound(Exception):
@@ -41,7 +41,12 @@ def fetch_json(path: str, settings: ServerSettings) -> object:
     :param settings: Настройки сервера (адрес, User-Agent, таймаут).
     :returns: Разобранный JSON ответа.
     """
-    request = urllib.request.Request(settings.shikimori_url + path, headers={"User-Agent": settings.shikimori_user_agent})
+    # Shikimori требует идентификатор клиента в заголовке каждого запроса.
+    url = settings.shikimori_url + path
+    headers = {"User-Agent": settings.shikimori_user_agent}
+    request = urllib.request.Request(url, headers=headers)
+
+    # Различаем закрытый список и сбой внешнего сервиса.
     try:
         with urllib.request.urlopen(request, timeout=settings.shikimori_timeout) as response:
             body = response.read()
@@ -50,7 +55,9 @@ def fetch_json(path: str, settings: ServerSettings) -> object:
             raise UserNotFound(path) from error
         raise ShikimoriUnavailable(f"HTTP {error.code}") from error
     except (urllib.error.URLError, TimeoutError) as error:
-        raise ShikimoriUnavailable(str(error)) from error
+        detail = str(error)
+        raise ShikimoriUnavailable(detail) from error
+
     return json.loads(body)
 
 
@@ -73,11 +80,18 @@ def parse_rate(row: dict) -> ImportedRate | None:
     :param row: Элемент ответа API.
     :returns: ImportedRate; None, если статус неизвестен.
     """
-    if row.get("status") not in STATUSES:
+    # Пропускаем статусы, которые не поддерживает политика меток.
+    status = row.get("status")
+    if status not in STATUSES:
         return None
+
+    # Если название отсутствует, показываем исходный идентификатор.
     anime = row["anime"]
+    anime_id = int(anime["id"])
     title = anime.get("russian") or anime.get("name") or str(anime["id"])
-    return ImportedRate(anime_id=int(anime["id"]), title=title, status=row["status"], score=int(row.get("score") or 0))
+    raw_score = row.get("score") or 0
+    score = int(raw_score)
+    return ImportedRate(anime_id=anime_id, title=title, status=status, score=score)
 
 
 def user_rates(nickname: str, settings: ServerSettings) -> list[ImportedRate]:

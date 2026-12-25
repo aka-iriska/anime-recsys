@@ -11,10 +11,14 @@ from core import config
 
 ROOT = config.ROOT
 RAW = ROOT / "data" / "raw"
-OLD = RAW / "shikimori_all_status_history_2026-09-24"
-EXPANDED = RAW / "shikimori_expanded_users_2000_2026-09-24"
-CATALOG = RAW / "shikimori_catalog_2026-09-24"
+OLD = RAW / "shikimori_all_status_history_2026-12-16"
+EXPANDED = RAW / "shikimori_expanded_users_2000_2026-12-16"
+CATALOG = RAW / "shikimori_catalog_2026-12-16"
 OUTPUT = ROOT / "data" / "processed" / "shikimori_v1"
+USER_FIELDS = (
+    "user_id", "rates_access", "rates_http_status", "history_access",
+    "history_http_status", "favourites_access", "favourites_http_status",
+)
 
 csv.field_size_limit(2**31 - 1)
 
@@ -66,11 +70,7 @@ def access(path: Path) -> dict[str, dict[str, str]]:
 
 
 def build_users() -> int:
-    """Строит users.csv: когорта из cohort_manifest.json с доступностью данных.
-
-    Для каждого пользователя сохраняет группу (original/expanded) и доступность
-    rates, history и favourites. Доступная, но пустая история отличается от
-    недоступной.
+    """Сохраняет ID пользователей и доступность списков, истории и избранного.
 
     :returns: Число пользователей.
     """
@@ -92,18 +92,15 @@ def build_users() -> int:
     if set(old_history) != old_users or set(new_history) != new_users:
         raise ValueError("History access does not match the two cohort groups")
 
-    columns = [
-        "user_id", "cohort", "rates_access", "rates_http_status",
-        "history_access", "history_http_status", "favourites_access",
-        "favourites_http_status",
-    ]
-    handle, table = writer(OUTPUT / "users.csv", columns)
+    # Обе выгрузки истории содержат разные наборы пользователей.
+    history_by_id = old_history | new_history
+    fields = list(USER_FIELDS)
+    handle, table = writer(OUTPUT / "users.csv", fields)
     with handle:
         for user_id in user_ids:
-            history = old_history[user_id] if user_id in old_users else new_history[user_id]
+            history = history_by_id[user_id]
             table.writerow({
                 "user_id": user_id,
-                "cohort": "original" if user_id in old_users else "expanded",
                 "rates_access": rates[user_id]["access"],
                 "rates_http_status": rates[user_id]["http_status"],
                 "history_access": history["access"],
@@ -177,29 +174,52 @@ def build_rates(users: set[str], anime_ids: set[str]) -> int:
     return count
 
 
-def build_history(users: set[str], anime_ids: set[str]) -> int:
+def check_event(row: dict[str, str], users: set[str], event_ids: set[str]) -> None:
+    """Проверяет идентификаторы события до фильтрации по каталогу.
+
+    :param row: Строка исходной истории.
+    :param users: Пользователи когорты.
+    :param event_ids: События, уже записанные в итоговую таблицу.
+    """
+    event_id = row["id"]
+    if not event_id or event_id in event_ids:
+        raise ValueError(f"Missing or repeated event ID: {event_id}")
+    if row["user_id"] not in users:
+        raise ValueError(f"Unknown user in history: {event_id}")
+
+
+def build_history(users: set[str], anime_ids: set[str]) -> tuple[int, int, set[str]]:
     """Строит user_anime_history.csv: объединяет истории двух групп пользователей.
 
     Группы не пересекаются. id переименовывается в event_id, created_at - в
     event_at. Для одной пары пользователь-аниме допустимо много событий.
+    Событие про тайтл, которого нет в каталоге (удалён или скрыт на Shikimori
+    уже после выгрузки каталога), пропускается, а не считается ошибкой.
 
     :param users: Множество user_id когорты.
     :param anime_ids: Множество anime_id каталога.
-    :returns: Число событий.
+    :returns: (число записанных событий, число пропущенных строк, пропущенные anime_id).
     """
     sources = [OLD / "users_history.csv", EXPANDED / "users_history.csv"]
     columns = ["event_id", "user_id", "event_at", "description", "anime_id"]
     out_handle, table = writer(OUTPUT / "user_anime_history.csv", columns)
     event_ids = set()
     count = 0
+    skipped_rows = 0
+    skipped_anime_ids = set()
     with out_handle:
         for source in sources:
             for row in rows(source):
+                check_event(row, users, event_ids)
+
+                # тайтл отсутствует в каталоге - пропускаем строку, а не падаем
+                if row["anime_id"] not in anime_ids:
+                    skipped_rows += 1
+                    skipped_anime_ids.add(row["anime_id"])
+                    continue
+
+                # Сохраняем только события тайтлов из каталога.
                 event_id = row["id"]
-                if not event_id or event_id in event_ids:
-                    raise ValueError(f"Missing or repeated event ID: {event_id}")
-                if row["user_id"] not in users or row["anime_id"] not in anime_ids:
-                    raise ValueError(f"Unknown user or anime in history: {event_id}")
                 event_ids.add(event_id)
                 table.writerow({
                     "event_id": event_id,
@@ -209,7 +229,7 @@ def build_history(users: set[str], anime_ids: set[str]) -> int:
                     "anime_id": row["anime_id"],
                 })
                 count += 1
-    return count
+    return count, skipped_rows, skipped_anime_ids
 
 
 def build_genres() -> tuple[int, set[str]]:
@@ -306,22 +326,35 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def copy_favourites(users: set[str], anime_ids: set[str]) -> int:
+def copy_favourites(users: set[str], anime_ids: set[str]) -> tuple[int, int, set[str]]:
     """Копирует избранное и проверяет, что пользователи и аниме в нём известны.
+
+    Избранный тайтл, которого нет в каталоге (удалён или скрыт на Shikimori),
+    пропускается, а не считается ошибкой; избранное другой категории не трогаем.
 
     :param users: user_id из users.csv.
     :param anime_ids: anime_id из anime.csv.
-    :returns: Число строк user_favourites.csv.
+    :returns: (число строк, число пропущенных строк, пропущенные anime_id).
     """
-    copied(EXPANDED / "user_favourites.csv", "user_favourites.csv")
+    source = EXPANDED / "user_favourites.csv"
+    out_handle, table = writer(OUTPUT / "user_favourites.csv", ["user_id", "category", "target_id", "position"])
+    count = 0
+    skipped_rows = 0
+    skipped_anime_ids = set()
+    with out_handle:
+        for row in rows(source):
+            if row["user_id"] not in users:
+                raise ValueError(f"Unknown user in favourites: {row['user_id']}")
 
-    # каждый пользователь и каждое избранное аниме должны быть в своих таблицах
-    for row in rows(OUTPUT / "user_favourites.csv"):
-        if row["user_id"] not in users:
-            raise ValueError(f"Unknown user in favourites: {row['user_id']}")
-        if row["category"] == "animes" and row["target_id"] not in anime_ids:
-            raise ValueError(f"Unknown favourite anime: {row['target_id']}")
-    return count_rows(OUTPUT / "user_favourites.csv")
+            # избранный тайтл отсутствует в каталоге - пропускаем строку, а не падаем
+            if row["category"] == "animes" and row["target_id"] not in anime_ids:
+                skipped_rows += 1
+                skipped_anime_ids.add(row["target_id"])
+                continue
+
+            table.writerow(row)
+            count += 1
+    return count, skipped_rows, skipped_anime_ids
 
 
 def copy_anime_genres(anime_ids: set[str], genre_ids: set[str]) -> int:
@@ -359,10 +392,11 @@ def copy_relations(anime_ids: set[str]) -> int:
     return count
 
 
-def write_manifest(counts: dict[str, int]) -> None:
+def write_manifest(counts: dict[str, int], skipped: dict[str, tuple[int, set[str]]]) -> None:
     """Пишет manifest.json: число строк таблиц и контрольные суммы исходных файлов.
 
     :param counts: Число строк каждой собранной таблицы.
+    :param skipped: Для каждой таблицы - (число пропущенных строк, пропущенные anime_id).
     """
     sources = [
         EXPANDED / "cohort_manifest.json", EXPANDED / "rates_access.csv",
@@ -381,17 +415,27 @@ def write_manifest(counts: dict[str, int]) -> None:
         relative = str(path.relative_to(ROOT))
         checksums[relative] = sha256(path)
 
+    # строки, пропущенные из-за тайтла вне каталога (удалён/скрыт на Shikimori)
+    skipped_uncatalogued = {
+        table: {"rows": rows_skipped, "anime_ids": sorted(anime_ids_skipped, key=int)}
+        for table, (rows_skipped, anime_ids_skipped) in skipped.items()
+        if rows_skipped
+    }
+
     manifest = {
         "schema_version": 1,
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
         "description": "Structured source facts for audit; no imputation, label creation or deduplication",
         "tables": counts,
         "source_sha256": checksums,
+        "skipped_uncatalogued": skipped_uncatalogued,
         "notes": [
             "Original users_rates.csv is an older overlapping snapshot and is not appended.",
             "History files cover disjoint user cohorts and are concatenated.",
             "All original raw files remain unchanged.",
             "This internal version contains site user IDs and user text; do not publish it directly.",
+            "skipped_uncatalogued: rows referencing anime absent from the catalog "
+            "(removed or hidden on Shikimori after the catalog export) were dropped, not kept as unknown IDs.",
         ],
     }
     with (OUTPUT / "manifest.json").open("w", encoding="utf-8") as handle:
@@ -415,14 +459,16 @@ def build_dataset() -> None:
     genre_count, genre_ids = build_genres()
 
     # таблицы пользователей
+    history_count, history_skipped, history_skipped_ids = build_history(users, anime_ids)
+    favourites_count, favourites_skipped, favourites_skipped_ids = copy_favourites(users, anime_ids)
     counts = {
         "users.csv": user_count,
         "anime.csv": anime_count,
         "genres.csv": genre_count,
         "user_anime_rates.csv": build_rates(users, anime_ids),
-        "user_anime_history.csv": build_history(users, anime_ids),
+        "user_anime_history.csv": history_count,
+        "user_favourites.csv": favourites_count,
     }
-    counts["user_favourites.csv"] = copy_favourites(users, anime_ids)
 
     # таблицы каталога
     counts["anime_genres.csv"] = copy_anime_genres(anime_ids, genre_ids)
@@ -432,7 +478,14 @@ def build_dataset() -> None:
     counts["anime_relations.csv"] = copy_relations(anime_ids)
     counts["anime_chronology.csv"] = build_chronology(franchises)
 
-    write_manifest(counts)
+    skipped = {
+        "user_anime_history.csv": (history_skipped, history_skipped_ids),
+        "user_favourites.csv": (favourites_skipped, favourites_skipped_ids),
+    }
+    write_manifest(counts, skipped)
     counts_text = json.dumps(counts, ensure_ascii=False, indent=2)
     print(counts_text)
+    for table, (rows_skipped, anime_ids_skipped) in skipped.items():
+        if rows_skipped:
+            print(f"Skipped {rows_skipped} rows of {table} with {len(anime_ids_skipped)} uncatalogued anime_id")
     print(f"Built {OUTPUT}")

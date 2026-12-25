@@ -4,6 +4,7 @@ import logging
 
 import pandas as pd
 
+from core.labels import COMPLETED
 from core.logs import num
 from core.settings import PROTOCOL
 
@@ -11,31 +12,37 @@ logger = logging.getLogger(__name__)
 
 
 def build_catalog(anime: pd.DataFrame, rates: pd.DataFrame) -> set[int]:
-    """Возвращает множество уникальных anime_id,
-    которые можно использовать в качестве кандидатов для рекомендательной системы.
+    """Отбирает тайтлы разрешённых типов с достаточным числом досмотров.
 
-    :param anime: (anime_id, kind).
-    :param rates: Оценки, по которым считается порог (в пайплайне - train-строки).
-    :returns: Множество уникальных anime_id
+    :param anime: Таблица с колонками anime_id и kind.
+    :param rates: Взаимодействия обучающей выборки.
+    :returns: Идентификаторы тайтлов, прошедших оба условия.
     """
+    # Ограничиваем каталог допустимыми типами тайтлов.
+    allowed_kind = anime["kind"].isin(PROTOCOL.kept_kinds)
+    allowed_ids = set(anime.loc[allowed_kind, "anime_id"])
 
-    mask = anime["kind"].isin(PROTOCOL.kept_kinds)
-    good_kind = anime.loc[mask, "anime_id"]
+    # Для порога каталога учитываем только статус completed.
+    completed = rates.loc[rates["status"] == COMPLETED]
+    counts = completed.groupby("anime_id").size()
+    threshold = PROTOCOL.min_completed_per_anime
+    popular_ids = set(counts.index[counts >= threshold])
+    catalog = allowed_ids & popular_ids
 
-    mask = rates["status"] == "completed"
-    completed = rates.loc[mask]
-    completed_counts = completed.groupby("anime_id").size()  # completed на аниме
-    popular = completed_counts[completed_counts >= PROTOCOL.min_completed_per_anime].index
-
-    # в каталоге - аниме, прошедшие оба условия
-    good_kind_ids = set(good_kind.tolist())
-    popular_ids = set(popular.tolist())
-    catalog = good_kind_ids & popular_ids
-    logger.info("каталог: %s аниме (подходящий тип: %s, не меньше %d completed: %s)",
-                num(len(catalog)), num(len(good_kind)), PROTOCOL.min_completed_per_anime, num(len(popular)))
+    # Показываем, сколько тайтлов прошло каждый фильтр.
+    sizes = [len(catalog), len(allowed_ids), len(popular_ids)]
+    total, by_kind, by_count = [num(size) for size in sizes]
+    logger.info(
+        "каталог: %s аниме (подходящий тип: %s, не меньше %d completed: %s)",
+        total,
+        by_kind,
+        threshold,
+        by_count,
+    )
     return catalog
 
 
 def restrict_to_catalog(rates: pd.DataFrame, catalog: set[int]) -> pd.DataFrame:
-    """Возвращает оценки только на разрешенные аниме."""
-    return rates[rates["anime_id"].isin(catalog)].copy()
+    """Возвращает копию взаимодействий только для тайтлов каталога."""
+    allowed = rates["anime_id"].isin(catalog)
+    return rates.loc[allowed].copy()

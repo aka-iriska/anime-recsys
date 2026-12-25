@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import json
-from dataclasses import asdict, dataclass
-from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
 
 EASE = "ease_mal"  # EASE с априором MAL: матрица весов «аниме → аниме»
 
@@ -46,9 +43,13 @@ class EaseRetrieval:
         :param below_mean: Номера аниме с оценкой ниже средней.
         :returns: Вектор формы (n_items,).
         """
-        disliked = sorted(set(below_mean))
-        liked = [column for column in positives if column not in set(disliked)]
+        # Оценки ниже средней исключаем из положительной части профиля.
+        negative_columns = set(below_mean)
+        liked = [column for column in positives if column not in negative_columns]
         scores = self.weights[liked].sum(axis=0, dtype=np.float64)
+
+        # Сохраняем стабильный порядок суммирования отрицательных вкладов.
+        disliked = sorted(negative_columns)
         if disliked and self.params.negative_weight > 0:
             pushed = self.weights[disliked].sum(axis=0, dtype=np.float64)
             scores = scores - self.params.negative_weight * pushed
@@ -73,54 +74,5 @@ class EaseRetrieval:
         :returns: Позиция в history.
         """
         contribution = self.weights[history, candidate]
-        return int(np.argmax(contribution))
-
-
-def save_retrieval(path: Path, retrieval: EaseRetrieval, item_ids: np.ndarray, anime: pd.DataFrame, manifest: dict) -> None:
-    """Сохраняет retrieval и справочник аниме для выдачи.
-
-    Файлы: retrieval.json (какая модель и её параметры), item_ids.npy, anime.csv, manifest.json и
-    массив модели: weights.npy (EASE, float32).
-
-    :param path: Папка артефактов (создаётся, существующие файлы перезаписываются).
-    :param retrieval: EaseRetrieval.
-    :param item_ids: anime_id в порядке строк массива модели.
-    :param anime: Справочник аниме каталога (anime_id, name, russian, kind, aired_on, episodes, genres,
-        poster_url, poster_main_url).
-    :param manifest: Сводка обучения (дата, число пользователей и т. п.).
-    """
-    path.mkdir(parents=True, exist_ok=True)
-
-    # массив модели и её параметры
-    np.save(path / "weights.npy", retrieval.weights.astype(np.float32))
-    description = {"model": retrieval.name, "params": asdict(retrieval.params)}
-
-    # общее: порядок аниме, справочник, сводка
-    np.save(path / "item_ids.npy", item_ids.astype(np.int64))
-    anime.to_csv(path / "anime.csv", index=False)
-    with (path / "retrieval.json").open("w", encoding="utf-8") as handle:
-        json.dump(description, handle, ensure_ascii=False, indent=2)
-    with (path / "manifest.json").open("w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, ensure_ascii=False, indent=2)
-
-
-def load_retrieval(path: Path) -> tuple[EaseRetrieval, np.ndarray, pd.DataFrame]:
-    """Читает retrieval и справочник аниме.
-
-    :param path: Папка артефактов.
-    :returns: (retrieval, item_ids, справочник аниме).
-    """
-    with (path / "retrieval.json").open(encoding="utf-8") as handle:
-        description = json.load(handle)
-    model = description["model"]
-    if model != EASE:
-        raise ValueError(f"Unknown retrieval model in {path}: {model}")
-
-    # модель по описанию
-    weights = np.load(path / "weights.npy")
-    params = EaseParams(**description["params"])
-    retrieval = EaseRetrieval(weights, params)
-
-    item_ids = np.load(path / "item_ids.npy")
-    anime = pd.read_csv(path / "anime.csv")
-    return retrieval, item_ids, anime
+        position = np.argmax(contribution)
+        return int(position)

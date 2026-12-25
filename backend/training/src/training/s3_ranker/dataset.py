@@ -15,7 +15,7 @@ from core.catalog import franchise
 from core.labels import below_mean_mask
 from core.settings import PROTOCOL, RETRIEVAL, as_manifest
 from core.validation import require
-from training.s1_protocol import protocol, split, store
+from training.s1_protocol.holdout import protocol, split, store
 from training.s1_protocol.matrix import build_histories, build_train_matrix
 from training.s2_candidates import mal_prior
 from training.s2_candidates.config import EASE
@@ -125,8 +125,19 @@ def split_one_user(rows: pd.DataFrame, item_ids: np.ndarray, sequels: dict[int, 
     negative = below_mean_mask(input_rows["user_id"], input_rows["score"]).to_numpy()
     negative_ids = input_rows["anime_id"].to_numpy()[negative]
     input_negative = np.searchsorted(item_ids, negative_ids)
-    return UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all,
-                     target=np.sort(target), fold=int(fold), row=row, input_negative=np.sort(input_negative))
+    # Фиксируем порядок столбцов для последующей оценки.
+    target = np.sort(target)
+    input_negative = np.sort(input_negative)
+    fold_id = int(fold)
+    return UserSplit(
+        user_id=user_id,
+        input_positive=input_positive,
+        input_all=input_all,
+        target=target,
+        fold=fold_id,
+        row=row,
+        input_negative=input_negative,
+    )
 
 
 def check_no_holes(users: dict[int, UserSplit], item_ids: np.ndarray, sequels: dict[int, set[int]]) -> None:
@@ -155,11 +166,18 @@ def log_fold_summary(users: dict[int, UserSplit]) -> None:
     if not logger.isEnabledFor(logging.DEBUG):
         return
 
-    summary_rows = []
-    for user in users.values():
-        summary_rows.append({"fold": user.fold, "input": len(user.input_positive), "target": len(user.target)})
+    # Для каждой части сравниваем размеры входных и скрытых списков.
+    summary_rows = [
+        {"fold": user.fold, "input": len(user.input_positive), "target": len(user.target)}
+        for user in users.values()
+    ]
     summary = pd.DataFrame(summary_rows)
-    by_fold = summary.groupby("fold").agg(users=("input", "size"), input_mean=("input", "mean"), target_mean=("target", "mean"))
+    groups = summary.groupby("fold")
+    by_fold = groups.agg(
+        users=("input", "size"),
+        input_mean=("input", "mean"),
+        target_mean=("target", "mean"),
+    )
     by_fold = by_fold.round(1)
     logs.table(logger, "train-пользователи по частям (input - знает модель, target - спрятано)", by_fold)
 
@@ -296,12 +314,14 @@ def ease_fitter(table: pd.DataFrame, item_ids: np.ndarray) -> FoldFitter:
     rows = mal_prior.feed_train_rows(table)
 
     def fit_fold(users_out: list[UserSplit]) -> Scorer:
+        """Обучает EASE без пользователей текущей части и возвращает функцию оценки."""
         # EASE по пользователям сайта ленты, кроме пользователей части
         out_ids = [user.user_id for user in users_out]
         kept = rows[~rows["user_id"].isin(out_ids)]
         weights = mal_prior.fit(kept, item_ids, prior)
 
         def score_user(user: UserSplit) -> np.ndarray:
+            """Считает баллы по истории пользователя с учётом явных негативов."""
             # негатив не считается позитивом, даже если статус «досмотрено»
             liked = np.setdiff1d(user.input_positive, user.input_negative)
             return mal_prior.score(weights, liked, user.input_negative)
@@ -396,21 +416,30 @@ def build_eval_candidates(table: pd.DataFrame,
     users = []
     for user_id, (seen, targets) in cases.items():
         # anime_id → номера столбцов матрицы
-        seen_ids = np.array(sorted(seen), dtype=int)
-        target_ids = np.array(sorted(targets), dtype=int)
+        ordered_seen = sorted(seen)
+        ordered_targets = sorted(targets)
+        seen_ids = np.array(ordered_seen, dtype=int)
+        target_ids = np.array(ordered_targets, dtype=int)
         input_all = np.searchsorted(item_ids, seen_ids)
         target = np.searchsorted(item_ids, target_ids)
         input_positive = histories.get(user_id, EMPTY)
         input_negative = negatives.get(user_id, EMPTY)
-        users.append(UserSplit(user_id=user_id, input_positive=input_positive, input_all=input_all, target=target,
-                               input_negative=input_negative))
+        user = UserSplit(
+            user_id=user_id,
+            input_positive=input_positive,
+            input_all=input_all,
+            target=target,
+            input_negative=input_negative,
+        )
+        users.append(user)
 
     candidates = candidates_for(score_user, users, group, item_ids)
 
     # сколько ответов спрятано у каждого пользователя (для recall_of_candidates)
-    target_rows = []
-    for user in users:
-        target_rows.append({"group": group, "user_id": user.user_id, "n_targets": len(user.target)})
+    target_rows = [
+        {"group": group, "user_id": user.user_id, "n_targets": len(user.target)}
+        for user in users
+    ]
     n_targets = pd.DataFrame(target_rows)
     logs.table(logger, f"кандидаты {group} (100 на пользователя)", candidates)
     return candidates, n_targets
@@ -463,6 +492,37 @@ def recall_of_candidates(candidates: pd.DataFrame, targets: pd.DataFrame) -> pd.
     return found.groupby(["group", "fold"])["recall"].mean()
 
 
+def candidate_summary(candidates: pd.DataFrame, targets: pd.DataFrame) -> dict:
+    """Сводит размер выборки и полноту отбора по группам для манифеста.
+
+    :param candidates: Кандидаты пользователей с метками.
+    :param targets: Число скрытых ответов для каждого пользователя.
+    :returns: Размеры групп, доля позитивов и полнота по частям.
+    """
+    # Оцениваем генератор по всем скрытым ответам.
+    recall = recall_of_candidates(candidates, targets)
+    recall_by_group_fold = {}
+    for (group, fold), value in recall.items():
+        score = float(value)
+        recall_by_group_fold[f"{group}/{fold}"] = round(score, 4)
+
+    # Считаем пользователей и долю позитивов среди отобранных пар.
+    is_train = candidates["group"] == "train"
+    is_val = candidates["group"] == "val"
+    users_train = candidates.loc[is_train, "user_id"].nunique()
+    users_val = candidates.loc[is_val, "user_id"].nunique()
+    mean_label = candidates["label"].mean()
+    positive_share = float(mean_label)
+    return {
+        "retrieval_model": "ease_mal",
+        "rows": len(candidates),
+        "users_train": int(users_train),
+        "users_val": int(users_val),
+        "positive_share": round(positive_share, 4),
+        "recall_by_group_fold": recall_by_group_fold,
+    }
+
+
 def build_candidates(output: Path = OUTPUT) -> None:
     """Строит датасет EASE с MAL, печатает сводку и сохраняет в output (не перезаписывает).
 
@@ -473,25 +533,7 @@ def build_candidates(output: Path = OUTPUT) -> None:
 
     # сборка датасета и проверка на утечку
     candidates, targets = build()
-    recall = recall_of_candidates(candidates, targets)
-
-    # сводка для печати и manifest.json
-    is_train = candidates["group"] == "train"
-    is_val = candidates["group"] == "val"
-    users_train = candidates.loc[is_train, "user_id"].nunique()
-    users_val = candidates.loc[is_val, "user_id"].nunique()
-    positive_share = candidates["label"].mean()
-    recall_by_group_fold = {}
-    for (group, fold), value in recall.items():
-        recall_by_group_fold[f"{group}/{fold}"] = round(float(value), 4)
-    summary = {
-        "retrieval_model": "ease_mal",
-        "rows": len(candidates),
-        "users_train": int(users_train),
-        "users_val": int(users_val),
-        "positive_share": round(float(positive_share), 4),
-        "recall_by_group_fold": recall_by_group_fold,
-    }
+    summary = candidate_summary(candidates, targets)
 
     # сохранение: кандидаты, число спрятанных ответов, параметры сборки
     output.mkdir(parents=True)

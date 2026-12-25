@@ -143,7 +143,9 @@ def collect_rates(archive: zipfile.ZipFile, parts: list[str], id_map: pd.Series)
     for number, path in enumerate(parts, start=1):
         part = filter_part(archive, path, id_map)
         frames.append(part)
-        logger.info("часть %d из %d: отобрано строк %s", number, len(parts), logs.num(len(part)))
+        part_size = len(part)
+        selected = logs.num(part_size)
+        logger.info("часть %d из %d: отобрано строк %s", number, len(parts), selected)
     rates = pd.concat(frames, ignore_index=True)
     return rates.sort_values(["user_id", "anime_id"], ignore_index=True)
 
@@ -158,14 +160,16 @@ def summary(users: pd.DataFrame, rates: pd.DataFrame, anime: pd.DataFrame) -> di
     """
     status_counts = rates["status"].value_counts()
     duplicates = rates.duplicated(["user_id", "anime_id"]).sum()
+    rated = rates["score"] > 0
+    rated_count = rated.sum()
     return {
-        "users": int(len(users)),
+        "users": len(users),
         "users_with_rows": int(rates["user_id"].nunique()),
-        "rows": int(len(rates)),
-        "rows_with_score": int((rates["score"] > 0).sum()),
+        "rows": len(rates),
+        "rows_with_score": int(rated_count),
         "duplicate_user_anime_pairs": int(duplicates),
         "anime_in_rates": int(rates["anime_id"].nunique()),
-        "anime_rows": int(len(anime)),
+        "anime_rows": len(anime),
         "status_counts": {str(key): int(value) for key, value in status_counts.items()},
     }
 
@@ -218,7 +222,9 @@ def build(archive_path: Path) -> dict:
         all_users = read_users(archive, names)
         sample = sample_users(all_users, N_USERS, PROTOCOL.seed)
         id_map = sample.set_index("user_id")["mal_user_id"]
-        logger.info("пользователей MAL: %s, подходящих выбрано: %s", logs.num(len(all_users)), logs.num(len(sample)))
+        total = logs.num(all_users.shape[0])
+        selected = logs.num(sample.shape[0])
+        logger.info("пользователей MAL: %s, подходящих выбрано: %s", total, selected)
 
         # записи выбранных пользователей и таблица аниме
         rates = collect_rates(archive, parts, id_map)
@@ -239,10 +245,12 @@ def shared_schema(rates: pd.DataFrame, user_offset: int) -> pd.DataFrame:
     :returns: Новый DataFrame; статусы переименованы по STATUS_TO_SHIKIMORI.
     """
     status = rates["status"].replace(STATUS_TO_SHIKIMORI)
+    scores = rates["score"].fillna(0)
+    scores = scores.astype(int)
     return pd.DataFrame({
         "user_id": rates["user_id"] + user_offset,
         "anime_id": rates["anime_id"],
-        "score": rates["score"].fillna(0).astype(int),
+        "score": scores,
         "status": status,
         "episodes": rates["progress"],
     })
@@ -254,5 +262,6 @@ def build_dataset() -> None:
         raise FileExistsError(f"Output already exists; nothing was overwritten: {OUTPUT}")
     archive_path = find_archive(ARCHIVE_DIR)
     stats = build(archive_path)
-    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    report = json.dumps(stats, ensure_ascii=False, indent=2)
+    print(report)
     print(f"Built {OUTPUT}")

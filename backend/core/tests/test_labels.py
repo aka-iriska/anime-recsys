@@ -1,6 +1,7 @@
 import pandas as pd
 
 from core.labels import (
+    STATUSES,
     ListEntry,
     below_mean_mask,
     disliked_mask,
@@ -31,17 +32,21 @@ def test_policy_splits_positive_negative_and_neutral():
 
 def test_last_entry_wins():
     """Если аниме записано дважды, действует последняя запись."""
-    signals = split_entries([ListEntry(1, "completed", 8), ListEntry(1, "dropped", 0)])
-    assert not signals.positives
+    entries = [
+        ListEntry(1, "completed", 8, favourite=True),
+        ListEntry(2, "completed", 9),
+        ListEntry(1, "dropped", 0),
+    ]
+    signals = split_entries(entries)
+    assert signals.positives == [2]
     assert signals.negatives == [1]
+    assert not signals.favourites
 
 
 def test_masks_match_entry_rules():
     """Маски для таблиц обучения дают то же, что правила для одной записи в выдаче."""
-    entries = []
-    for status in ["watching", "planned", "completed", "on_hold", "dropped", "rewatching"]:
-        for score in range(11):
-            entries.append(ListEntry(1, status, score))
+    # Проверяем каждое сочетание статуса и допустимой оценки.
+    entries = [ListEntry(1, status, score) for status in STATUSES for score in range(11)]
     status = pd.Series([entry.status for entry in entries])
     score = pd.Series([entry.score for entry in entries])
 
@@ -68,7 +73,7 @@ def test_below_mean_uses_user_scale():
 def test_split_entries_marks_below_user_mean():
     """В сигналах отдельно лежат оценки ниже средней пользователя: при известной шкале это и 6 из 10."""
     scores = [10, 10, 9, 9, 6, 0]
-    entries = [ListEntry(anime_id, "completed", score) for anime_id, score in zip(range(1, 7), scores)]
+    entries = [ListEntry(anime_id, "completed", score) for anime_id, score in enumerate(scores, start=1)]
     signals = split_entries(entries)
     assert signals.below_mean == [5]
     assert 5 in signals.positives
