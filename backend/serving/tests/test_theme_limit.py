@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from serving.rerank import Candidates, FeedRules, pick_with_limits, rerank
+from serving.domain.rerank import Candidates, FeedRules, pick_with_limits, rerank
 
 # пять кандидатов разных франшиз; баллы по убыванию; 1, 2, 3 - исэкай (7), 3 и 4 - ещё и школа (8)
 ANIME = np.array([1, 2, 3, 4, 5])

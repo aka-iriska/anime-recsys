@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 
 from core.settings import RerankSettings
-from serving.artifacts import RerankRules
-from serving.recommender import Recommender
+from serving.domain.models import RerankRules
+from serving.domain.recommender import Recommender
 
 # 10 - старое продолжение 1, 11 - новое продолжение 1, 20 - старое продолжение 2, 30 - не продолжение
 PREQUELS = {10: {1}, 11: {1}, 20: {2}}

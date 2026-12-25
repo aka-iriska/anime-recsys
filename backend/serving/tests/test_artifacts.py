@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 
 from core.settings import RERANK
-from serving.artifacts import load_rerank, save_rerank
+from serving.infrastructure.artifacts import load_rerank, save_rerank
 
 
 def save_small_rerank(path: Path) -> None:

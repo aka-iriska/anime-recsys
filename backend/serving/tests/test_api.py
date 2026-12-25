@@ -1,8 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from serving import shikimori
-from serving.artifacts import RANKER_ARTIFACTS, RERANK_ARTIFACTS, RETRIEVAL_ARTIFACTS
+from serving.infrastructure import shikimori
+from serving.infrastructure.artifacts import RANKER_ARTIFACTS, RERANK_ARTIFACTS, RETRIEVAL_ARTIFACTS
 
 # тесты API работают на настоящих артефактах: без export их пропускаем
 ARTIFACTS = [RETRIEVAL_ARTIFACTS / "retrieval.json", RANKER_ARTIFACTS / "ranker.cbm", RERANK_ARTIFACTS / "settings.json"]

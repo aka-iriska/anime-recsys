@@ -9,15 +9,15 @@ import pandas as pd
 from core import config, logs
 from core.catalog import anime, franchise, history
 from core.settings import PROTOCOL, RERANK, RETRIEVAL, as_manifest
-from serving.artifacts import (
+from serving.domain.models import RankerArtifacts
+from serving.infrastructure.artifacts import (
     RANKER_ARTIFACTS,
     RERANK_ARTIFACTS,
     RETRIEVAL_ARTIFACTS,
-    RankerArtifacts,
     save_ranker,
     save_rerank,
 )
-from serving.candidates import save_retrieval
+from serving.infrastructure.retrieval import save_retrieval
 from training.s1_protocol import store
 from training.s2_candidates.config import EASE
 from training.s2_candidates.fit import fit_retrieval

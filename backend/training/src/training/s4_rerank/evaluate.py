@@ -9,7 +9,7 @@ import pandas as pd
 from core import logs
 from core.catalog import franchise
 from core.settings import RERANK
-from serving.rerank import Candidates, FeedRules, allowed_by_prequel, rerank
+from serving.domain.rerank import Candidates, FeedRules, allowed_by_prequel, rerank
 from training.s1_protocol import protocol, stats, store
 from training.s1_protocol.config import EVALUATION
 from training.s2_candidates import popularity

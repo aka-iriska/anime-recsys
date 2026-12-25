@@ -7,7 +7,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from core.labels import STATUSES
-from serving.settings import ServerSettings
+from serving.infrastructure.settings import ServerSettings
 
 
 class UserNotFound(Exception):

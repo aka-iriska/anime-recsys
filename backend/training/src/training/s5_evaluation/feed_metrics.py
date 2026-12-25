@@ -8,15 +8,15 @@ import pandas as pd
 
 from core import labels, logs
 from core.catalog import franchise
-from serving.artifacts import (
+from serving.domain.recommender import Recommender
+from serving.infrastructure.artifacts import (
     RANKER_ARTIFACTS,
     RERANK_ARTIFACTS,
     RETRIEVAL_ARTIFACTS,
     load_ranker,
     load_rerank,
 )
-from serving.candidates import load_retrieval
-from serving.recommender import Recommender
+from serving.infrastructure.retrieval import load_retrieval
 from training.s1_protocol import protocol, stats, store
 from training.s2_candidates.fit import fit_retrieval
 

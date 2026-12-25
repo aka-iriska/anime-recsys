@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Iterable
 
 import numpy as np
@@ -12,19 +11,10 @@ from core import logs
 from core.catalog import anime as anime_catalog
 from core.catalog import pairs
 from core.settings import FEEDBACK, RETRIEVAL
-from serving.artifacts import (
-    RANKER_ARTIFACTS,
-    RERANK_ARTIFACTS,
-    RETRIEVAL_ARTIFACTS,
-    RankerArtifacts,
-    RerankRules,
-    load_manifest,
-    load_ranker,
-    load_rerank,
-)
-from serving.candidates import EaseRetrieval, load_retrieval
-from serving.directory import AnimeCard, AnimeDirectory
-from serving.rerank import Candidates, FeedRules, rerank
+from serving.domain.candidates import EaseRetrieval
+from serving.domain.directory import AnimeCard, AnimeDirectory
+from serving.domain.models import RankerArtifacts, RerankRules
+from serving.domain.rerank import Candidates, FeedRules, rerank
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)
@@ -77,7 +67,7 @@ class Recommender:
                  ranker: RankerArtifacts, rules: RerankRules, manifests: dict[str, dict] | None = None):
         """Готовит модели к выдаче.
 
-        :param retrieval: Стадия 1 (serving.candidates.EaseRetrieval).
+        :param retrieval: Стадия 1 (serving.domain.candidates.EaseRetrieval).
         :param item_ids: anime_id в порядке номеров аниме retrieval (по возрастанию).
         :param anime: Справочник аниме (models/retrieval_v0/anime.csv).
         :param ranker: CatBoost и данные для его признаков (load_ranker).
@@ -109,22 +99,6 @@ class Recommender:
         self.negative_weight = FEEDBACK.negative_weight
         logger.debug("retrieval: %s; CatBoost: %d признаков; правила: %s", retrieval.name, len(ranker.columns),
                      rules.settings)
-
-    @classmethod
-    def load(cls, retrieval_path: Path = RETRIEVAL_ARTIFACTS, ranker_path: Path = RANKER_ARTIFACTS,
-             rerank_path: Path = RERANK_ARTIFACTS) -> Recommender:
-        """Загружает артефакты, сохранённые pipelines.export_models.
-
-        :param retrieval_path: Папка retrieval и справочника аниме.
-        :param ranker_path: Папка CatBoost.
-        :param rerank_path: Папка правил ленты.
-        :returns: Готовый Recommender.
-        """
-        retrieval, item_ids, anime = load_retrieval(retrieval_path)
-        ranker = load_ranker(ranker_path)
-        rules = load_rerank(rerank_path)
-        manifests = {path.name: load_manifest(path) for path in (retrieval_path, ranker_path, rerank_path)}
-        return cls(retrieval, item_ids, anime, ranker, rules, manifests)
 
     def catalog_history(self, history: Iterable[int]) -> list[int]:
         """Аниме истории, которые есть в каталоге, без повторов и в исходном порядке.
