@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from core import config
-from training.s0_data.shikimori import access, rows, sha256
+from training.s0_data.sources.shikimori import access, rows, sha256
 
 TABLES = {"rates": "users_rates.csv", "history": "users_history.csv", "favourites": "user_favourites.csv"}
 

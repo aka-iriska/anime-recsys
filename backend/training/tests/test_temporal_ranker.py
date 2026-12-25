@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from training.s3_ranker import temporal_ranker as ranker
+from training.s3_ranker.timeline import temporal_ranker as ranker
 
 
 def test_aggregates_ignore_zero_ratings_and_reject_future_rows():

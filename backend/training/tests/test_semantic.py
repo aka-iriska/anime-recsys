@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from training.s3_ranker import semantic
+from training.s3_ranker.timeline import semantic
 
 
 def test_positive_negative_and_recent_cosines() -> None:

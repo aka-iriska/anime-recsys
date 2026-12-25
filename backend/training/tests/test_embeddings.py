@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from training.s2_candidates import content, embeddings
+from training.s2_candidates.text import content, embeddings
 
 
 def test_pool_tokens_excludes_padding() -> None:

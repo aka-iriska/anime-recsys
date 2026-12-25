@@ -12,7 +12,8 @@ from core.catalog import anime, franchise, history, pairs
 from core.catalog.pairs import FEATURE_GROUPS, group_columns
 from core.settings import PROTOCOL
 from core.validation import require
-from training.s1_protocol import metrics, protocol, stats, store
+from training.s1_protocol import metrics, stats
+from training.s1_protocol.holdout import protocol, store
 from training.s2_candidates.popularity import item_popularity
 from training.s3_ranker import dataset as rd
 from training.s3_ranker.config import RANKING

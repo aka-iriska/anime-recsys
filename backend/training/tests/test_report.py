@@ -1,6 +1,6 @@
 import pandas as pd
 
-from training.s1_protocol import report, windows
+from training.s1_protocol.timeline import report, windows
 
 
 def test_window_label_report_end_to_end_on_small_synthetic_data():

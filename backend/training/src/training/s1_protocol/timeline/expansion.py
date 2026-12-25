@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from core import config
-from training.s0_data.shikimori import sha256
+from training.s0_data.sources.shikimori import sha256
 
 
 def freeze_cases(table, users, items):

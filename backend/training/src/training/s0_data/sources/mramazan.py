@@ -8,7 +8,7 @@ import pandas as pd
 
 from core import config
 from core.validation import require
-from training.s0_data.shikimori import sha256
+from training.s0_data.sources.shikimori import sha256
 
 REVISION = "6d0f78003440a90ca9a417389f13c47387f0c942"
 CHECKSUMS = {

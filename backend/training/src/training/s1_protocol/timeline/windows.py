@@ -6,7 +6,7 @@ import pandas as pd
 
 from core.labels import FINISHED
 from training.s1_protocol.config import LABELS
-from training.s1_protocol.state import EventChange, ListState
+from training.s1_protocol.timeline.state import EventChange, ListState
 
 # градации r по redesign_plan.md; отрицательная метка возвращается отдельным значением NEGATIVE
 NEGATIVE = -1
@@ -83,7 +83,7 @@ def response_label(final_state: ListState, user_mean: float | None) -> int | Non
     Порядок проверок важен: негатив сильнее r=3 и r=2 (оценка ниже обычного перевешивает
     факт "досмотрено"), а r=3 - сильнее r=2 (оценка, равная средней, даёт r=2, не r=3).
 
-    :param final_state: training.s1_protocol.state.ListState на конец окна.
+    :param final_state: training.s1_protocol.timeline.state.ListState на конец окна.
     :param user_mean: Средняя явная оценка пользователя до начала окна, либо None.
     :returns: 3, 2, 1, NEGATIVE или None (неизвестно).
     """
@@ -106,7 +106,7 @@ def is_response_trigger(change: EventChange) -> bool:
     "Начато" - прогресс по сериям (> 0: сброс в 0 не считается) или переход в watching/rewatching.
     Добавление в список, "в планах" и "отложено" сами по себе ответом не делают.
 
-    :param change: training.s1_protocol.state.EventChange одного события.
+    :param change: training.s1_protocol.timeline.state.EventChange одного события.
     :returns: True, если событие относится к одной из этих категорий.
     """
     if change.status in ("completed", "dropped", "watching", "rewatching"):

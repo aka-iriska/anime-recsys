@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from training.s0_data import mramazan
+from training.s0_data.sources import mramazan
 
 
 def test_mapping_uses_mal_url() -> None:

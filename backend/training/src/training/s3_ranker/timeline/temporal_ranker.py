@@ -3,12 +3,13 @@ import pandas as pd
 
 from core import config
 from core.catalog.history import genre_features, load_anime_genres
-from training.s1_protocol import temporal
 from training.s1_protocol.matrix import build_matrix
+from training.s1_protocol.timeline import temporal
 from training.s2_candidates import ease, temporal_eval
 from training.s2_candidates.config import EASE
-from training.s3_ranker import model, temporal_groups
+from training.s3_ranker import model
 from training.s3_ranker.config import GRADED_LOSS, RANKING, TEMPORAL_ITERATIONS
+from training.s3_ranker.timeline import temporal_groups
 
 KEYS = ["user_id", "anime_id"]
 USER = ["history_size", "user_mean", "drop_share"]

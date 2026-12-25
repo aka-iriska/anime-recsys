@@ -6,8 +6,9 @@ from scipy.sparse import csr_matrix
 
 from core import config
 from core.settings import PROTOCOL
-from training.s1_protocol import prepare, temporal, windows
+from training.s1_protocol.holdout import prepare
 from training.s1_protocol.matrix import build_matrix
+from training.s1_protocol.timeline import temporal, windows
 from training.s2_candidates import ease, mal_prior
 from training.s2_candidates.config import EASE
 

@@ -4,8 +4,9 @@ from scipy.sparse import csr_matrix
 from threadpoolctl import threadpool_limits
 
 from core import config
-from training.s2_candidates import embeddings, temporal_eval
+from training.s2_candidates import temporal_eval
 from training.s2_candidates.config import CONTENT_SLOTS
+from training.s2_candidates.text import embeddings
 
 
 def load_tags() -> pd.DataFrame:

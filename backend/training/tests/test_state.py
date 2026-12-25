@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from training.s1_protocol import state
+from training.s1_protocol.timeline import state
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 T1 = datetime(2026, 1, 2, tzinfo=timezone.utc)

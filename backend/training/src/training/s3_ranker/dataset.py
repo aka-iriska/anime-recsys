@@ -15,7 +15,7 @@ from core.catalog import franchise
 from core.labels import below_mean_mask
 from core.settings import PROTOCOL, RETRIEVAL, as_manifest
 from core.validation import require
-from training.s1_protocol import protocol, split, store
+from training.s1_protocol.holdout import protocol, split, store
 from training.s1_protocol.matrix import build_histories, build_train_matrix
 from training.s2_candidates import mal_prior
 from training.s2_candidates.config import EASE
@@ -296,12 +296,14 @@ def ease_fitter(table: pd.DataFrame, item_ids: np.ndarray) -> FoldFitter:
     rows = mal_prior.feed_train_rows(table)
 
     def fit_fold(users_out: list[UserSplit]) -> Scorer:
+        """Обучает EASE без пользователей текущей части и возвращает функцию оценки."""
         # EASE по пользователям сайта ленты, кроме пользователей части
         out_ids = [user.user_id for user in users_out]
         kept = rows[~rows["user_id"].isin(out_ids)]
         weights = mal_prior.fit(kept, item_ids, prior)
 
         def score_user(user: UserSplit) -> np.ndarray:
+            """Считает баллы по истории пользователя с учётом явных негативов."""
             # негатив не считается позитивом, даже если статус «досмотрено»
             liked = np.setdiff1d(user.input_positive, user.input_negative)
             return mal_prior.score(weights, liked, user.input_negative)

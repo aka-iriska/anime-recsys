@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from core.settings import RERANK, RETRIEVAL
-from training.s1_protocol import protocol, stats
+from training.s1_protocol import stats
+from training.s1_protocol.holdout import protocol
 from training.s1_protocol.matrix import build_histories
 from training.s2_candidates import popularity
 from training.s2_candidates.fit import fit_retrieval
@@ -76,6 +77,7 @@ def retrieval_ranker(context: rerank_eval.RerankContext) -> protocol.Ranker:
     below_mean = rd.input_negatives(context.table, GROUP, item_ids)
 
     def score_user(user_id: int) -> np.ndarray:
+        """Вычисляет баллы retrieval по доступной части истории пользователя."""
         positives = histories.get(user_id, EMPTY).tolist()
         below = below_mean.get(user_id, EMPTY).tolist()
         return retrieval.scores(positives, below)

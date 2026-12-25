@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 
 from core import config
-from training.s1_protocol import metrics, temporal
+from training.s1_protocol import metrics
 from training.s1_protocol.matrix import build_matrix
+from training.s1_protocol.timeline import temporal
 from training.s2_candidates import ease, temporal_eval
 from training.s2_candidates.config import EASE
 from training.s3_ranker import model

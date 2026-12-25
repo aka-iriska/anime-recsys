@@ -1,7 +1,7 @@
 import pandas as pd
 
-from training.s1_protocol import windows
-from training.s1_protocol.state import EventChange, ListState
+from training.s1_protocol.timeline import windows
+from training.s1_protocol.timeline.state import EventChange, ListState
 
 
 def test_window_bounds_are_three_consecutive_three_month_windows():

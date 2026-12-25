@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from training.s1_protocol.metrics import graded_ndcg_at_k
-from training.s3_ranker.temporal_groups import (
+from training.s3_ranker.timeline.temporal_groups import (
     label_candidates,
     retrieve,
     score_groups,

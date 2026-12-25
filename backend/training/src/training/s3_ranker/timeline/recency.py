@@ -4,9 +4,9 @@ from core import config
 from core.catalog import franchise
 from core.catalog.history import genre_features, load_anime_genres
 from core.labels import FINISHED
-from training.s1_protocol import windows
-from training.s3_ranker import temporal_groups, temporal_ranker
+from training.s1_protocol.timeline import windows
 from training.s3_ranker.config import RANKING, RECENT_DAYS
+from training.s3_ranker.timeline import temporal_groups, temporal_ranker
 
 KEYS = temporal_ranker.KEYS
 RECENCY = ["user_days", "item_days", "recent_positive_users", "recent_genre_match"]

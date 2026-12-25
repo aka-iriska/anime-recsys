@@ -11,9 +11,8 @@ from core.catalog import franchise
 from core.catalog.rules import build_catalog, restrict_to_catalog
 from core.settings import PROTOCOL, as_manifest
 from core.validation import require
-from training.s0_data import mal
-from training.s1_protocol.labels import add_above_mean, mark_positives
-from training.s1_protocol.split import (
+from training.s0_data.sources import mal
+from training.s1_protocol.holdout.split import (
     SPLITS,
     TARGET_SPLITS,
     VISIBLE_SPLITS,
@@ -23,6 +22,7 @@ from training.s1_protocol.split import (
     inherit_split,
     split_rows,
 )
+from training.s1_protocol.labels import add_above_mean, mark_positives
 
 # подробности по шагам; включить: core.logs.enable("DEBUG")
 logger = logging.getLogger(__name__)

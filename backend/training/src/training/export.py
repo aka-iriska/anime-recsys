@@ -18,7 +18,7 @@ from serving.infrastructure.artifacts import (
     save_rerank,
 )
 from serving.infrastructure.retrieval import save_retrieval
-from training.s1_protocol import store
+from training.s1_protocol.holdout import store
 from training.s2_candidates.config import EASE
 from training.s2_candidates.fit import fit_retrieval
 from training.s2_candidates.popularity import item_popularity

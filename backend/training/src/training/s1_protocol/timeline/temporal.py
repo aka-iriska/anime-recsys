@@ -4,8 +4,8 @@ import pandas as pd
 
 from core import config
 from core.catalog import rules
-from training.s1_protocol import report, windows
-from training.s1_protocol.state import ListState, state_at
+from training.s1_protocol.timeline import report, windows
+from training.s1_protocol.timeline.state import ListState, state_at
 
 
 def snapshot(indexes: report.Indexes, user: int, item: int, cutoff: datetime) -> ListState:

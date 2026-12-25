@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from training.s2_candidates import content
+from training.s2_candidates.text import content
 
 
 def test_idf_counts_catalog_titles_once() -> None:

@@ -4,11 +4,11 @@ from threadpoolctl import threadpool_limits
 
 from core import config
 from core.catalog import franchise
-from training.s1_protocol.windows import NEGATIVE
-from training.s2_candidates import embeddings
+from training.s1_protocol.timeline.windows import NEGATIVE
 from training.s2_candidates.config import SBERT_REVISION
-from training.s3_ranker import recency, temporal_groups, temporal_ranker
+from training.s2_candidates.text import embeddings
 from training.s3_ranker.config import RANKING, RECENT_DAYS
+from training.s3_ranker.timeline import recency, temporal_groups, temporal_ranker
 
 FEATURES = ["positive_max", "negative_max", "recent_cosine"]
 BASE = temporal_ranker.FULL + franchise.FEATURES + recency.RECENCY

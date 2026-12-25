@@ -7,7 +7,7 @@ import pandas as pd
 
 from core import logs
 from serving.domain.candidates import EaseParams, EaseRetrieval
-from training.s1_protocol import store
+from training.s1_protocol.holdout import store
 from training.s2_candidates import mal_prior
 from training.s2_candidates.config import EASE
 

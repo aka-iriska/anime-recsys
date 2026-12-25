@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from training.s1_protocol import report, temporal
+from training.s1_protocol.timeline import report, temporal
 from training.s2_candidates.temporal_eval import (
     evaluate,
     positive_values,

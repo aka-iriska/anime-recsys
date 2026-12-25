@@ -6,8 +6,8 @@ from datetime import datetime
 
 import pandas as pd
 
-from training.s1_protocol import windows
-from training.s1_protocol.state import parse_event, state_at
+from training.s1_protocol.timeline import windows
+from training.s1_protocol.timeline.state import parse_event, state_at
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from training.s3_ranker import recency
+from training.s3_ranker.timeline import recency
 
 
 def test_ages_drop_import_and_future():

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from training.s0_data import cohort
-from training.s1_protocol.expansion import freeze_cases
+from training.s1_protocol.timeline.expansion import freeze_cases
 
 
 def test_partial_collection(tmp_path):
