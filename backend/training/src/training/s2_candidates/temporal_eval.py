@@ -115,7 +115,7 @@ def fit_prior(items):
     return mal_prior.fit_mal_prior(extra, items)
 
 
-def run() -> None:
+def run() -> dict:
     """Переобучает бинарный EASE на начало B и сохраняет исследовательские артефакты."""
     table, start, end = temporal.validation_window()
     history, positives, targets, cold = validation_groups(table)
@@ -160,9 +160,10 @@ def run() -> None:
     report = json.dumps(summary, indent=2, allow_nan=False)
     (output / "metrics.json").write_text(report, encoding="utf-8")
     print(report)
+    return summary
 
 
-def compare_weights() -> None:
+def compare_weights() -> dict:
     """Сравнивает три шкалы EASE с отталкиванием и без на сохранённом окне E23."""
     folder = config.PROCESSED / "ease_v1_window_b"
     if not (folder / "window.csv").exists():
@@ -199,3 +200,4 @@ def compare_weights() -> None:
 
     table = pd.DataFrame(results)
     table.to_csv(folder / "e24.csv", index=False)
+    return {f"{row['mode']}_{row['penalty']}": row for row in results}

@@ -64,7 +64,7 @@ def window_features(name, enrich=None):
     table, start, end = temporal.load_window(name)
     history, positives, targets, _ = temporal_eval.validation_groups(table)
     users = targets.user_id.unique()
-    _, rows = temporal_groups.window_candidates(history, positives, users, name)
+    items, rows = temporal_groups.window_candidates(history, positives, users, name)
     row_count = len(rows)
     print(name, start, end, row_count, flush=True)
 
@@ -77,6 +77,10 @@ def window_features(name, enrich=None):
 
     # Ответы присоединяем только после вычисления всех признаков.
     labeled = temporal_groups.label_candidates(features, table)
+    labeled.attrs["window"] = {
+        f"start_{name}": str(start), f"end_{name}": str(end),
+        f"users_{name}": len(users), f"catalog_{name}": len(items), f"targets_{name}": len(targets),
+    }
     return labeled, targets
 
 
@@ -93,7 +97,7 @@ def predict_order(train, valid, columns, loss):
     return -ranker.predict(valid[columns])
 
 
-def run() -> None:
+def run() -> dict:
     """Сравнивает признаки и два режима YetiRank на фиксированной сотне EASE для B."""
     output = config.PROCESSED / "temporal_ranker_v1"
     output.mkdir(exist_ok=True)
@@ -122,3 +126,6 @@ def run() -> None:
     scores.to_csv(output / "scores.csv")
     averages = scores.mean()
     print(averages)
+    params = rows.attrs["window"] | valid.attrs["window"]
+    params.update({f"features_{name}": columns for name, columns, _ in variants})
+    return {"ndcg@10": averages.to_dict(), "_params": params}

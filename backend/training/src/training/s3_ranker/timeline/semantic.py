@@ -164,7 +164,7 @@ def enrich(
     return features, answers
 
 
-def run() -> None:
+def run() -> dict:
     """Сравнивает E26 с каждым новым признаком отдельно и со всеми тремя вместе."""
     # Формируем неизменные группы A и сохраняем все запросы B, включая промахи.
     rows, _ = temporal_ranker.window_features("A", enrich)
@@ -182,11 +182,16 @@ def run() -> None:
     variants = {"e26": []}
     variants.update({name: [name] for name in FEATURES})
     variants["all"] = FEATURES
+    params = rows.attrs["window"] | valid.attrs["window"]
+    results = {"_params": params}
     for name, extra in variants.items():
         columns = BASE + extra
+        params[f"features_{name}"] = columns
         valid["order"] = temporal_ranker.predict_order(train, valid, columns, RANKING.loss)
         scores = recency.measure(valid, targets, outside)
         scores.to_csv(folder / f"{name}.csv")
         means = scores.mean()
         summary = means.to_dict()
+        results[name] = summary
         print(name, summary, flush=True)
+    return results
