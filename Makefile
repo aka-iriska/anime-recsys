@@ -3,10 +3,46 @@
 
 UV := uv run --project backend
 TRAIN := $(UV) python -m training.main
+TRACKING := docker compose -f backend/compose.tracking.yml
 PARSER ?= ../../shikimori-parse  # репозиторий shikimori-parse (для постеров)
 
 .DEFAULT_GOAL := help
 .PHONY: help install data validate test export posters test-code lint api web up down
+.PHONY: tracking-init tracking-build tracking-up tracking-ps tracking-logs tracking-stop tracking-sql pg-init pg-import pg-sql
+
+tracking-init: ## перенести пароли или создать их при первой установке
+	$(TRAIN) tracking-init
+
+tracking-build: ## собрать образ MLflow
+	$(TRACKING) build mlflow
+
+.PHONY: tracking-recreate-postgres
+tracking-recreate-postgres: ## переподключить секреты PostgreSQL с сохранением тома
+	$(TRACKING) up -d --force-recreate --no-deps --wait postgres
+
+tracking-up: tracking-init ## собрать и запустить PostgreSQL, S3 и MLflow
+	$(TRACKING) up -d --build --wait
+
+tracking-ps: ## показать состояние контейнеров
+	$(TRACKING) ps
+
+tracking-logs: ## читать журнал сервера MLflow
+	$(TRACKING) logs -f mlflow
+
+tracking-stop: ## остановить сервер и PostgreSQL с сохранением томов
+	$(TRACKING) stop
+
+tracking-sql: ## открыть psql в базе MLflow
+	$(TRACKING) exec postgres psql -U tracker -d mlflow
+
+pg-init: ## создать отдельную базу для CSV в существующем PostgreSQL
+	$(TRACKING) exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < backend/training/infra/datasets.sql
+
+pg-import: pg-init ## загрузить CSV, например make pg-import DATASET=processed/shikimori_v1
+	$(TRAIN) csv-import $(if $(DATASET),--dataset "$(DATASET)")
+
+pg-sql: ## открыть psql в базе Shikimori
+	$(TRACKING) exec postgres psql -U dataset_loader -d shikimori
 
 help: ## список целей
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
