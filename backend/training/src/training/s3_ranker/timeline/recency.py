@@ -134,11 +134,16 @@ def run():
     # Сравниваем с E25, не меняя кандидатов, настройки CatBoost и разбиение.
     variants = {"base": [], "franchise": franchise.FEATURES, "recency": RECENCY,
                 "both": franchise.FEATURES + RECENCY}
+    params = rows.attrs["window"] | valid.attrs["window"]
+    results = {"_params": params}
     for name, extra in variants.items():
         columns = temporal_ranker.FULL + extra
+        params[f"features_{name}"] = columns
         valid["order"] = temporal_ranker.predict_order(train, valid, columns, RANKING.loss)
         scores = measure(valid, targets, outside)
         scores.to_csv(folder / f"{name}.csv")
         means = scores.mean()
         summary = means.to_dict()
+        results[name] = summary
         print(name, summary, flush=True)
+    return results

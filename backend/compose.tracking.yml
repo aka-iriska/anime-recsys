@@ -1,0 +1,79 @@
+name: shikimori-tracking
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin_password
+    secrets: [admin_password, tracker_password]
+    volumes:
+      - database:/var/lib/postgresql
+      - ./training/infra/init.sql:/docker-entrypoint-initdb.d/10-tracking.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tracker", "-d", "mlflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    secrets: [s3_password]
+    environment:
+      AWS_ACCESS_KEY_ID: tracker
+      S3_BUCKET: mlflow
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export AWS_SECRET_ACCESS_KEY="$$(cat /run/secrets/s3_password)"
+        test -n "$$AWS_SECRET_ACCESS_KEY"
+        exec /usr/bin/weed mini -dir=/data
+    volumes:
+      - s3data:/data
+    restart: unless-stopped
+
+  mlflow:
+    build: ./training/infra
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_started
+    secrets: [tracker_password, s3_password]
+    environment:
+      AWS_ACCESS_KEY_ID: tracker
+      AWS_DEFAULT_REGION: us-east-1
+      MLFLOW_S3_ENDPOINT_URL: http://s3:8333
+      MLFLOW_ENABLE_TELEMETRY: "false"
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://tracker@postgres:5432/mlflow
+    command:
+      - sh
+      - -ec
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/tracker_password)"
+        export AWS_SECRET_ACCESS_KEY="$$(cat /run/secrets/s3_password)"
+        python -c "
+        import boto3, os
+        client = boto3.client('s3', endpoint_url=os.environ['MLFLOW_S3_ENDPOINT_URL'])
+        client.get_waiter('bucket_exists').wait(Bucket='mlflow', WaiterConfig={'Delay': 2, 'MaxAttempts': 30})
+        "
+        exec mlflow server --host 0.0.0.0 --port 5000 --workers 1 --serve-artifacts --artifacts-destination s3://mlflow/artifacts
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  database:
+  s3data:
+
+secrets:
+  admin_password:
+    file: ./secrets/postgres_admin_password
+  tracker_password:
+    file: ./secrets/mlflow_db_password
+  s3_password:
+    file: ./secrets/mlflow_s3_password

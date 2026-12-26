@@ -272,7 +272,7 @@ def summarize(results: pd.DataFrame, catalog_size: int) -> pd.DataFrame:
     return summary
 
 
-def run_comparison(use_sbert: bool) -> None:
+def run_comparison(use_sbert: bool) -> dict:
     """Запускает сравнение на фиксированном окне B.
 
     :param use_sbert: Заменить Жаккара на Sentence-BERT и сохранить отдельный отчёт E28.1.
@@ -309,13 +309,14 @@ def run_comparison(use_sbert: bool) -> None:
     results.drop(columns="candidates").to_csv(output / "users.csv", index=False)
     summary.to_csv(output / "metrics.csv")
     print(summary.to_string())
+    return summary.to_dict(orient="index")
 
 
-def run() -> None:
+def run() -> dict:
     """Сравнивает EASE, TF-IDF, Жаккара и два гибрида в E28."""
-    run_comparison(use_sbert=False)
+    return run_comparison(use_sbert=False)
 
 
-def run_sbert() -> None:
+def run_sbert() -> dict:
     """Сравнивает EASE, TF-IDF, Sentence-BERT и два гибрида в E28.1."""
-    run_comparison(use_sbert=True)
+    return run_comparison(use_sbert=True)
