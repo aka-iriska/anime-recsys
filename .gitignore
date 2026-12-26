@@ -27,6 +27,7 @@ htmlcov/
 /backend/data
 
 # Local credentials
+/backend/secrets/
 .env
 .env.*
 !.env.example
