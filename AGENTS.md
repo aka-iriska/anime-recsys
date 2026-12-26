@@ -2,6 +2,12 @@
 
 ## Collaboration and learning workflow
 
+- The user runs infrastructure commands manually. Before creating infrastructure files, credentials, services or databases, describe the exact paths, ownership and trigger. Explain which configuration line connects each service and what runs only on first initialization. Do not start, migrate or stop services unless explicitly asked.
+
+- Before introducing a technology or infrastructure component, explain its purpose, where it fits, trade-offs, what will change on disk and which services will run. This applies especially to deployment and production, including MLflow Tracking, Model Registry, Airflow, Kafka, ClickHouse and production simulation.
+- In the final answer for each such change, list files created or edited by hand and their purpose. Separately list generated files, directories, databases and artifacts, who generates each, when, where, and what belongs in Git. Distinguish project-defined formats (including manifest.json written by our code) from tool defaults. Cover new generated artifacts even when no new technology was added.
+- Give a manual walkthrough with the working directory, exact commands, expected output, inspection, restart or rerun, safe shutdown and persistence. Explain what overwrites data, which steps were actually verified and what remains untested.
+
 - Communicate in Russian unless the user asks otherwise. Keep explanations concrete and introduce theory alongside the current implementation step.
 - Work one project stage at a time. Before a substantial component, explain the problem it solves, why it is needed, where it fits, and the main trade-offs.
 - Preserve the user's learning role: invite the user to implement the central ML logic, then review it before presenting a polished version. Small setup and plumbing tasks may be implemented directly when requested.
