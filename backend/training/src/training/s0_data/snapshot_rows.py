@@ -1,8 +1,6 @@
 import csv
 import json
-import sqlite3
 from collections import Counter
-from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -59,7 +57,14 @@ def records(path: Path, kind: str, raw: bool):
             yield dict(zip(columns, values, strict=True))
 
 
-def check_rate(db: sqlite3.Connection, row: dict) -> str:
+def remember(keys: set, key: int | tuple) -> None:
+    """Обнаруживает повторы ключей текущей таблицы в обеих частях снимка."""
+    if key in keys:
+        raise ValueError("Повтор ключа в снимке")
+    keys.add(key)
+
+
+def check_rate(keys: set, row: dict) -> str:
     """Проверяет оценку и уникальность записи и пары пользователь-аниме."""
     if row["target_type"] != "Anime" or not 0 <= int(row["score"]) <= 10:
         raise ValueError("Некорректный тип или оценка")
@@ -67,26 +72,32 @@ def check_rate(db: sqlite3.Connection, row: dict) -> str:
         raise ValueError("Неизвестный статус просмотра")
     if not row["rate_id"] or not row["anime_id"] or int(row["episodes"]) < 0:
         raise ValueError("Некорректный ID или прогресс просмотра")
-    key = row["rate_id"], row["user_id"], row["anime_id"]
-    db.execute("INSERT INTO rates VALUES (?, ?, ?)", key)
+
+    # ID записи и пара пользователь-аниме должны быть уникальны независимо.
+    rate_id = int(row["rate_id"])
+    pair = int(row["user_id"]), int(row["anime_id"])
+    remember(keys, rate_id)
+    remember(keys, pair)
     return row["anime_id"]
 
 
-def check_history(db: sqlite3.Connection, row: dict) -> str:
+def check_history(keys: set, row: dict) -> str:
     """Проверяет время и уникальность события, сохраняя повторные действия с одним аниме."""
     timestamp = datetime.fromisoformat(row["event_at"])
     if not row["event_id"] or timestamp.tzinfo is None:
         raise ValueError("У события нет ID или часового пояса")
-    db.execute("INSERT INTO events VALUES (?)", (row["event_id"],))
+
+    event_id = int(row["event_id"])
+    remember(keys, event_id)
     return row["anime_id"]
 
 
-def check_favourite(db: sqlite3.Connection, row: dict) -> str | None:
+def check_favourite(keys: set, row: dict) -> str | None:
     """Проверяет позицию избранного и выделяет только ссылки на аниме."""
     if not row["category"] or not row["target_id"] or int(row["position"]) < 1:
         raise ValueError("Некорректная запись избранного")
     key = row["user_id"], row["category"], int(row["position"])
-    db.execute("INSERT INTO favourites VALUES (?, ?, ?)", key)
+    remember(keys, key)
     return row["target_id"] if row["category"] == "animes" else None
 
 
@@ -108,7 +119,7 @@ def check_lengths(raw: Path, kind: str, counts: Counter, users: dict) -> None:
             raise ValueError(f"Число строк {kind} расходится с ответом для {uid}")
 
 
-def append_rows(db, table, path, kind, users, catalog, raw):
+def append_rows(keys, table, path, kind, users, catalog, raw):
     """Пишет одну часть таблицы и учитывает ссылки за пределами каталога."""
     counts = Counter()
     unknown = Counter()
@@ -120,8 +131,8 @@ def append_rows(db, table, path, kind, users, catalog, raw):
 
         # Проверяем ключи до исключения неизвестных тайтлов.
         try:
-            anime_id = check(db, row)
-        except (ValueError, sqlite3.IntegrityError) as error:
+            anime_id = check(keys, row)
+        except ValueError as error:
             raise ValueError(f"{path.name}, запись {number}: {error}") from error
         counts[uid] += 1
         if anime_id is not None and anime_id not in catalog:
@@ -136,22 +147,17 @@ def append_rows(db, table, path, kind, users, catalog, raw):
 
 
 def merge_table(kind, base, raw, output, original, added, catalog):
-    """Проверяет уникальность ключей обеих частей на диске и сохраняет границу источников."""
+    """Объединяет части снимка, удерживая в памяти ключи одной таблицы."""
     name = OUTPUTS[kind]
-    index = output / "keys.sqlite"
-    with closing(sqlite3.connect(index)) as db:
-        db.execute("CREATE TABLE rates (id INTEGER PRIMARY KEY, uid INTEGER, anime INTEGER, UNIQUE(uid, anime))")
-        db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY)")
-        db.execute("CREATE TABLE favourites (uid INTEGER, category TEXT, pos INTEGER, PRIMARY KEY(uid, category, pos))")
+    keys = set()
+    handle, table = writer(output / name, FIELDS[kind])
+    with handle:
+        # Сохраняем исходную часть и проверяем ссылки на каталог.
+        first, missing = append_rows(keys, table, base / name, kind, original, catalog, False)
+        if missing:
+            raise ValueError(f"Повреждены ссылки на каталог v1 в {name}")
 
-        # Сначала сохраняем исходные строки v1, затем новые записи в порядке экспорта.
-        handle, table = writer(output / name, FIELDS[kind])
-        with handle:
-            first, missing = append_rows(db, table, base / name, kind, original, catalog, False)
-            if missing:
-                raise ValueError(f"Повреждены ссылки на каталог v1 в {name}")
-            source = raw / cohort.TABLES[kind]
-            second, skipped = append_rows(db, table, source, kind, added, catalog, True)
-        db.commit()
-    index.unlink()
+        # Проверяем новые записи также на совпадения с исходной частью.
+        source = raw / cohort.TABLES[kind]
+        second, skipped = append_rows(keys, table, source, kind, added, catalog, True)
     return first, second, skipped
